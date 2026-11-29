@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -42,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -81,7 +85,10 @@ enum class PdfToolType(
 ) {
     TO_IMAGE("PDF to images", "Save each page as JPEG", R.drawable.ic_pdf_to_image),
     MERGE("Merge PDFs", "Combine PDFs into one file", R.drawable.ic_pdf_merge),
-    REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder)
+    REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder),
+    SPLIT("Split PDF", "Extract selected pages", R.drawable.ic_pdf_split),
+    COMPRESS("Compress PDF", "Make the file smaller", R.drawable.ic_pdf_compress),
+    WATERMARK("Watermark PDF", "Add text to every page", R.drawable.ic_pdf_watermark)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,6 +107,11 @@ fun PdfToolsScreen(
     var sourceName by remember { mutableStateOf("PDF") }
     var status by remember { mutableStateOf<String?>(null) }
     var openedPicker by remember { mutableStateOf(false) }
+    var selectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var quality by remember { mutableStateOf(60) }
+    var originalSize by remember { mutableStateOf(-1L) }
+    var compressedSize by remember { mutableStateOf<Long?>(null) }
+    var watermarkText by remember { mutableStateOf("Scanned with Repdoc Scanner") }
 
     fun reset() {
         pages = emptyList()
@@ -107,6 +119,9 @@ fun PdfToolsScreen(
         names = emptyList()
         pageCounts = emptyList()
         status = null
+        selectedPages = emptySet()
+        originalSize = -1L
+        compressedSize = null
     }
 
     val singlePicker = rememberLauncherForActivityResult(
@@ -117,10 +132,14 @@ fun PdfToolsScreen(
             busy = true
             status = null
             val name = withContext(Dispatchers.IO) { PdfTools.displayName(context, uri) }
+            val size = withContext(Dispatchers.IO) { PdfTools.fileSize(context, uri) }
             val rendered = withContext(Dispatchers.IO) {
                 when (tool) {
                     PdfToolType.TO_IMAGE -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.REORDER -> PdfImporter.import(context, uri, 100, 1400)
+                    PdfToolType.SPLIT -> PdfImporter.import(context, uri, 100, 2200)
+                    PdfToolType.COMPRESS -> emptyList()
+                    PdfToolType.WATERMARK -> emptyList()
                     PdfToolType.MERGE -> emptyList()
                 }
             }
@@ -128,7 +147,11 @@ fun PdfToolsScreen(
             pages = rendered
             uris = listOf(uri)
             names = listOf(name)
-            if (rendered.isEmpty()) {
+            originalSize = size
+            compressedSize = null
+            if (rendered.isEmpty() && tool != PdfToolType.COMPRESS &&
+                tool != PdfToolType.WATERMARK
+            ) {
                 Toast.makeText(context, "Could not read PDF", Toast.LENGTH_SHORT).show()
             }
             busy = false
@@ -231,15 +254,98 @@ fun PdfToolsScreen(
         }
     }
 
+    fun saveSplit() {
+        scope.launch {
+            busy = true
+            val uri = uris.firstOrNull()
+            val temp = File(context.cacheDir, "split_${System.currentTimeMillis()}.pdf")
+            val count = withContext(Dispatchers.IO) {
+                if (uri != null) PdfTools.split(context, uri, selectedPages.sorted(), temp)
+                else 0
+            }
+            if (count > 0) {
+                val name = "${sourceName}_split.pdf"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(context, temp, name, "application/pdf")
+                }
+                status = if (saved != null) "Saved split PDF ($count pages) to Downloads"
+                else "Could not save PDF"
+            } else {
+                status = "Could not split this PDF"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
+    fun compressPdf() {
+        scope.launch {
+            busy = true
+            val uri = uris.firstOrNull()
+            val temp = File(context.cacheDir, "compressed_${System.currentTimeMillis()}.pdf")
+            val size = withContext(Dispatchers.IO) {
+                if (uri != null) PdfTools.compress(context, uri, quality, temp) else 0L
+            }
+            if (size > 0) {
+                compressedSize = size
+                val name = "${sourceName}_compressed.pdf"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(context, temp, name, "application/pdf")
+                }
+                status = if (saved != null) {
+                    if (originalSize > 0 && size >= originalSize) {
+                        "Already small: ${formatSize(originalSize)} → ${formatSize(size)}"
+                    } else {
+                        "Compressed to ${formatSize(size)} and saved to Downloads"
+                    }
+                } else "Could not save PDF"
+            } else {
+                status = "Could not compress this PDF"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
+    fun saveWatermark() {
+        scope.launch {
+            busy = true
+            val uri = uris.firstOrNull()
+            val temp = File(context.cacheDir, "watermarked_${System.currentTimeMillis()}.pdf")
+            val ok = withContext(Dispatchers.IO) {
+                if (uri != null) PdfTools.addWatermarkToPdf(context, uri, watermarkText, temp)
+                else false
+            }
+            if (ok) {
+                val name = "${sourceName}_watermarked.pdf"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(context, temp, name, "application/pdf")
+                }
+                status = if (saved != null) "Watermarked PDF saved to Downloads"
+                else "Could not save PDF"
+            } else {
+                status = "Could not add a watermark to this PDF"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
     val canSave = when (tool) {
         PdfToolType.TO_IMAGE -> pages.isNotEmpty()
         PdfToolType.MERGE -> uris.isNotEmpty()
         PdfToolType.REORDER -> pages.isNotEmpty()
+        PdfToolType.SPLIT -> selectedPages.isNotEmpty()
+        PdfToolType.COMPRESS -> uris.isNotEmpty()
+        PdfToolType.WATERMARK -> uris.isNotEmpty() && watermarkText.isNotBlank()
     }
     val actionLabel = when (tool) {
         PdfToolType.TO_IMAGE -> "Save ${pages.size} images"
         PdfToolType.MERGE -> "Merge ${uris.size} PDFs"
         PdfToolType.REORDER -> "Save reordered PDF"
+        PdfToolType.SPLIT -> "Save ${selectedPages.size} pages as PDF"
+        PdfToolType.COMPRESS -> "Compress PDF"
+        PdfToolType.WATERMARK -> "Add watermark"
     }
 
     Scaffold(
@@ -281,6 +387,9 @@ fun PdfToolsScreen(
                                 PdfToolType.TO_IMAGE -> saveImages()
                                 PdfToolType.MERGE -> mergePdfs()
                                 PdfToolType.REORDER -> saveReordered()
+                                PdfToolType.SPLIT -> saveSplit()
+                                PdfToolType.COMPRESS -> compressPdf()
+                                PdfToolType.WATERMARK -> saveWatermark()
                             }
                         },
                         enabled = canSave && !busy,
@@ -311,6 +420,27 @@ fun PdfToolsScreen(
                 tool == PdfToolType.REORDER && pages.isNotEmpty() -> ReorderContent(
                     pages = pages,
                     onMove = ::movePage
+                )
+                tool == PdfToolType.SPLIT && pages.isNotEmpty() -> SplitContent(
+                    pages = pages,
+                    selected = selectedPages,
+                    onToggle = { index ->
+                        selectedPages = if (selectedPages.contains(index)) {
+                            selectedPages - index
+                        } else {
+                            selectedPages + index
+                        }
+                    }
+                )
+                tool == PdfToolType.COMPRESS && uris.isNotEmpty() -> CompressContent(
+                    originalSize = originalSize,
+                    compressedSize = compressedSize,
+                    quality = quality,
+                    onQualityChange = { quality = it }
+                )
+                tool == PdfToolType.WATERMARK && uris.isNotEmpty() -> WatermarkContent(
+                    text = watermarkText,
+                    onTextChange = { watermarkText = it }
                 )
                 pages.isNotEmpty() -> ImageGrid(pages)
                 else -> EmptyPdfContent(
@@ -345,6 +475,206 @@ private fun EmptyPdfContent(tool: PdfToolType, onPick: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = Brand)
         ) {
             Text(if (tool == PdfToolType.MERGE) "Choose PDFs" else "Choose PDF")
+        }
+    }
+}
+
+private fun formatSize(bytes: Long): String {
+    if (bytes < 0) return "Unknown"
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "%.1f KB".format(kb)
+    return "%.1f MB".format(kb / 1024.0)
+}
+
+@Composable
+private fun WatermarkContent(
+    text: String,
+    onTextChange: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Text(
+            text = "Watermark text",
+            fontSize = 12.sp,
+            color = Muted
+        )
+        Spacer(Modifier.height(8.dp))
+        TextField(
+            value = text,
+            onValueChange = onTextChange,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "The text is drawn semi-transparent at the bottom-right " +
+                "of every page, in white with a dark shadow so it stays " +
+                "readable on light and dark pages.",
+            fontSize = 12.sp,
+            color = Muted
+        )
+    }
+}
+
+@Composable
+private fun CompressContent(
+    originalSize: Long,
+    compressedSize: Long?,
+    quality: Int,
+    onQualityChange: (Int) -> Unit
+) {
+    val options = listOf("Large" to 85, "Medium" to 60, "Small" to 40)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Text(
+            text = "Original size",
+            fontSize = 12.sp,
+            color = Muted
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = formatSize(originalSize),
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        compressedSize?.let { size ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Compressed size: ${formatSize(size)}",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = Brand
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "Quality",
+            fontSize = 12.sp,
+            color = Muted
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            options.forEach { (label, value) ->
+                val selected = quality == value
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (selected) Brand
+                            else MaterialTheme.colorScheme.surface
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) Brand else MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(50)
+                        )
+                        .clickable { onQualityChange(value) }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) Color.White
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Pages are re-rendered as images at the chosen quality. " +
+                "Small gives the tiniest file; Large keeps the most detail.",
+            fontSize = 12.sp,
+            color = Muted
+        )
+    }
+}
+
+@Composable
+private fun SplitContent(
+    pages: List<Bitmap>,
+    selected: Set<Int>,
+    onToggle: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "Tap pages to select them for the new PDF (${selected.size} selected)",
+            fontSize = 12.sp,
+            color = Muted,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(pages) { index, bitmap ->
+                val isSelected = selected.contains(index)
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Brand
+                            else MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onToggle(index) }
+                        .padding(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.72f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "Page ${index + 1}",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brand.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = Brand,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Page ${index + 1}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    )
+                }
+            }
         }
     }
 }

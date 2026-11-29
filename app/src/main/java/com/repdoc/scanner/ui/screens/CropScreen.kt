@@ -61,7 +61,8 @@ import kotlin.math.roundToInt
 fun CropScreen(
     bitmap: Bitmap,
     onBack: () -> Unit,
-    onDone: (Bitmap) -> Unit
+    onDone: (Bitmap) -> Unit,
+    autoDetect: Boolean = true
 ) {
     var corners by remember(bitmap) {
         mutableStateOf(ImageProcessor.defaultCorners(bitmap))
@@ -78,6 +79,10 @@ fun CropScreen(
     val handleRadiusPx = with(density) { 34.dp.toPx() }
 
     LaunchedEffect(bitmap, autoRequest) {
+        if (!autoDetect) {
+            detecting = false
+            return@LaunchedEffect
+        }
         detecting = true
         val detection = withContext(Dispatchers.Default) {
             AutoCrop.detect(context, bitmap)

@@ -32,10 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,6 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -75,6 +78,7 @@ import com.repdoc.scanner.R
 import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.data.Folder
 import com.repdoc.scanner.data.SearchHit
+import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.UpdateChecker
 import com.repdoc.scanner.util.UpdateInfo
 import kotlinx.coroutines.launch
@@ -113,11 +117,22 @@ fun HomeScreen(
     onRenameFolder: (String, String) -> Unit,
     onDeleteFolder: (String) -> Unit,
     onMoveDocument: (String, String?) -> Unit,
-    onSearch: (String, String?) -> List<SearchHit>,
+    onSearch: (String, String?, String?) -> List<SearchHit>,
     onIdCard: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
     autoSave: Boolean,
-    onAutoSaveChange: (Boolean) -> Unit
+    onAutoSaveChange: (Boolean) -> Unit,
+    batchAutoBorder: Boolean,
+    onBatchAutoBorderChange: (Boolean) -> Unit,
+    batchDefaultFilter: DocumentFilter,
+    onBatchDefaultFilterChange: (DocumentFilter) -> Unit,
+    selectedTag: String?,
+    onSelectTag: (String?) -> Unit,
+    unlockedDocumentIds: Set<String>,
+    unlockedFolderIds: Set<String>,
+    onUnlockDocument: (String) -> Unit,
+    onUnlockFolder: (String) -> Unit,
+    onSetFolderLock: (String, String?) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -137,12 +152,36 @@ fun HomeScreen(
         if (selectedFolderId != null && selectedFolder == null) selectedFolderId = null
     }
 
-    val filtered = remember(documents, selectedFolderId) {
-        if (selectedFolderId == null) documents
-        else documents.filter { it.folderId == selectedFolderId }
+    var unlockDoc by remember { mutableStateOf<Document?>(null) }
+    var unlockFolder by remember { mutableStateOf<Folder?>(null) }
+    var setPinFolder by remember { mutableStateOf<Folder?>(null) }
+    var removeLockFolder by remember { mutableStateOf<Folder?>(null) }
+    val lockedFolderIds = remember(folders) {
+        folders.filter { it.isLocked }.map { it.id }.toSet()
     }
-    val hits = remember(documents, query, selectedFolderId) {
-        if (query.isBlank()) emptyList() else onSearch(query, selectedFolderId)
+    val filtered = remember(documents, selectedFolderId, selectedTag, lockedFolderIds, unlockedFolderIds) {
+        documents
+            .filter { selectedFolderId == null || it.folderId == selectedFolderId }
+            .filter { selectedTag == null || it.tags.contains(selectedTag) }
+            .filter { doc ->
+                doc.folderId == null ||
+                    !lockedFolderIds.contains(doc.folderId) ||
+                    unlockedFolderIds.contains(doc.folderId)
+            }
+    }
+    val hits = remember(documents, query, selectedFolderId, selectedTag, unlockedDocumentIds, unlockedFolderIds) {
+        if (query.isBlank()) emptyList()
+        else onSearch(query, selectedFolderId, selectedTag).filter { hit ->
+            val doc = hit.document
+            val docLocked = doc.isLocked && !unlockedDocumentIds.contains(doc.id)
+            val folderLocked = doc.folderId != null &&
+                lockedFolderIds.contains(doc.folderId) &&
+                !unlockedFolderIds.contains(doc.folderId)
+            !docLocked && !folderLocked
+        }
+    }
+    val allTags = remember(documents) {
+        documents.flatMap { it.tags }.distinct().sorted()
     }
 
     Scaffold(
@@ -189,11 +228,24 @@ fun HomeScreen(
                     documentCount = documents.size,
                     folderCount = folders.size,
                     autoSave = autoSave,
-                    onAutoSaveChange = onAutoSaveChange
+                    onAutoSaveChange = onAutoSaveChange,
+                    batchAutoBorder = batchAutoBorder,
+                    onBatchAutoBorderChange = onBatchAutoBorderChange,
+                    batchDefaultFilter = batchDefaultFilter,
+                    onBatchDefaultFilterChange = onBatchDefaultFilterChange
                 )
                 query.isNotBlank() -> SearchResults(
                     hits = hits,
-                    onOpen = onOpen,
+                    onOpen = { id ->
+                        val doc = documents.firstOrNull { it.id == id }
+                        if (doc != null && doc.isLocked &&
+                            !unlockedDocumentIds.contains(id)
+                        ) {
+                            unlockDoc = doc
+                        } else {
+                            onOpen(id)
+                        }
+                    },
                     onOpenPage = onOpenPage
                 )
                 documents.isEmpty() && folders.isEmpty() -> Column(Modifier.fillMaxSize()) {
@@ -230,7 +282,15 @@ fun HomeScreen(
                                 folders = folders,
                                 selectedFolderId = selectedFolderId,
                                 menuFor = folderMenuFor,
-                                onSelect = { selectedFolderId = it.id },
+                                onSelect = { folder ->
+                                    if (folder.isLocked &&
+                                        !unlockedFolderIds.contains(folder.id)
+                                    ) {
+                                        unlockFolder = folder
+                                    } else {
+                                        selectedFolderId = folder.id
+                                    }
+                                },
                                 onMenu = { folderMenuFor = it.id },
                                 onDismissMenu = { folderMenuFor = null },
                                 onRename = {
@@ -240,7 +300,24 @@ fun HomeScreen(
                                 onDelete = {
                                     folderMenuFor = null
                                     deleteFolder = it
+                                },
+                                onLock = {
+                                    folderMenuFor = null
+                                    setPinFolder = it
+                                },
+                                onRemoveLock = {
+                                    folderMenuFor = null
+                                    removeLockFolder = it
                                 }
+                            )
+                        }
+                    }
+                    if (allTags.isNotEmpty()) {
+                        item(key = "tags") {
+                            TagStrip(
+                                tags = allTags,
+                                selectedTag = selectedTag,
+                                onSelect = onSelectTag
                             )
                         }
                     }
@@ -264,7 +341,15 @@ fun HomeScreen(
                             DocumentRow(
                                 document = doc,
                                 menuOpen = menuFor == doc.id,
-                                onOpen = { onOpen(doc.id) },
+                                onOpen = {
+                                    if (doc.isLocked &&
+                                        !unlockedDocumentIds.contains(doc.id)
+                                    ) {
+                                        unlockDoc = doc
+                                    } else {
+                                        onOpen(doc.id)
+                                    }
+                                },
                                 onMenu = { menuFor = doc.id },
                                 onDismissMenu = { menuFor = null },
                                 onRename = {
@@ -285,6 +370,61 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    unlockDoc?.let { doc ->
+        UnlockDialog(
+            title = "Unlock document",
+            ownerId = doc.id,
+            passwordHash = doc.passwordHash,
+            onUnlock = {
+                onUnlockDocument(doc.id)
+                unlockDoc = null
+                onOpen(doc.id)
+            },
+            onDismiss = { unlockDoc = null }
+        )
+    }
+    unlockFolder?.let { folder ->
+        UnlockDialog(
+            title = "Unlock folder",
+            ownerId = folder.id,
+            passwordHash = folder.passwordHash,
+            onUnlock = {
+                onUnlockFolder(folder.id)
+                unlockFolder = null
+                selectedFolderId = folder.id
+            },
+            onDismiss = { unlockFolder = null }
+        )
+    }
+    setPinFolder?.let { folder ->
+        SetPinDialog(
+            title = "Lock folder",
+            onSave = { pin ->
+                onSetFolderLock(folder.id, pin)
+                setPinFolder = null
+            },
+            onDismiss = { setPinFolder = null }
+        )
+    }
+    removeLockFolder?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { removeLockFolder = null },
+            title = { Text("Remove lock?") },
+            text = { Text("“${folder.name}” will no longer need a PIN to open.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSetFolderLock(folder.id, null)
+                        removeLockFolder = null
+                    }
+                ) { Text("Remove lock") }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeLockFolder = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (folderDialog) {
@@ -582,6 +722,52 @@ private fun HomeHeader(
 }
 
 @Composable
+private fun TagStrip(
+    tags: List<String>,
+    selectedTag: String?,
+    onSelect: (String?) -> Unit
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "tag_all") {
+            TagChip(label = "All", selected = selectedTag == null, onClick = { onSelect(null) })
+        }
+        items(tags, key = { "tag_$it" }) { tag ->
+            TagChip(label = tag, selected = selectedTag == tag, onClick = { onSelect(tag) })
+        }
+    }
+}
+
+@Composable
+private fun TagChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) Brand else MaterialTheme.colorScheme.surface
+            )
+            .border(
+                1.dp,
+                if (selected) Brand else MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(50)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
 private fun FolderStrip(
     folders: List<Folder>,
     selectedFolderId: String?,
@@ -590,7 +776,9 @@ private fun FolderStrip(
     onMenu: (Folder) -> Unit,
     onDismissMenu: () -> Unit,
     onRename: (Folder) -> Unit,
-    onDelete: (Folder) -> Unit
+    onDelete: (Folder) -> Unit,
+    onLock: (Folder) -> Unit,
+    onRemoveLock: (Folder) -> Unit
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -606,7 +794,9 @@ private fun FolderStrip(
                 onMenu = { onMenu(folder) },
                 onDismissMenu = onDismissMenu,
                 onRename = { onRename(folder) },
-                onDelete = { onDelete(folder) }
+                onDelete = { onDelete(folder) },
+                onLock = { onLock(folder) },
+                onRemoveLock = { onRemoveLock(folder) }
             )
         }
     }
@@ -621,7 +811,9 @@ private fun FolderCard(
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onLock: () -> Unit,
+    onRemoveLock: () -> Unit
 ) {
     Box {
         Column(
@@ -647,14 +839,25 @@ private fun FolderCard(
                 modifier = Modifier.size(28.dp)
             )
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = folder.name,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (folder.isLocked) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = "Locked",
+                        tint = Muted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(
+                    text = folder.name,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         IconButton(
             onClick = onMenu,
@@ -672,6 +875,11 @@ private fun FolderCard(
         DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
             DropdownMenuItem(text = { Text("Rename") }, onClick = onRename)
             DropdownMenuItem(text = { Text("Delete") }, onClick = onDelete)
+            if (folder.isLocked) {
+                DropdownMenuItem(text = { Text("Remove lock") }, onClick = onRemoveLock)
+            } else {
+                DropdownMenuItem(text = { Text("Lock folder") }, onClick = onLock)
+            }
         }
     }
 }
@@ -843,13 +1051,19 @@ private fun HomeTools(
             }
             Text("›", fontSize = 22.sp, color = Muted)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PdfToolType.entries.forEach { tool ->
-                PdfToolMiniCard(
-                    tool = tool,
-                    onClick = { onPdfTool(tool) },
-                    modifier = Modifier.weight(1f)
-                )
+        // PDF tools in a 4-column grid (CamScanner-style PdfKit grid).
+        PdfToolType.entries.chunked(4).forEach { rowTools ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowTools.forEach { tool ->
+                    PdfToolMiniCard(
+                        tool = tool,
+                        onClick = { onPdfTool(tool) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(4 - rowTools.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }
@@ -987,7 +1201,11 @@ private fun MeContent(
     documentCount: Int,
     folderCount: Int,
     autoSave: Boolean,
-    onAutoSaveChange: (Boolean) -> Unit
+    onAutoSaveChange: (Boolean) -> Unit,
+    batchAutoBorder: Boolean,
+    onBatchAutoBorderChange: (Boolean) -> Unit,
+    batchDefaultFilter: DocumentFilter,
+    onBatchDefaultFilterChange: (DocumentFilter) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -995,6 +1213,7 @@ private fun MeContent(
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
     var showReleaseFallback by remember { mutableStateOf(false) }
+    var filterDialog by remember { mutableStateOf(false) }
 
     fun checkForUpdates() {
         if (checkingUpdate) return
@@ -1054,12 +1273,59 @@ private fun MeContent(
             checked = autoSave,
             onCheckedChange = onAutoSaveChange
         )
+        MeToggleRow(
+            label = "Auto border detection",
+            detail = "Detect page edges in batch scans",
+            checked = batchAutoBorder,
+            onCheckedChange = onBatchAutoBorderChange
+        )
+        MeRow(
+            label = "Batch default filter",
+            value = batchDefaultFilter.displayName,
+            onClick = { filterDialog = true }
+        )
         MeRow("Storage", "On this device")
         MeRow("Version", BuildConfig.VERSION_NAME)
         MeRow(
             label = "Check for updates",
             value = if (checkingUpdate) "Checking…" else "Latest",
             onClick = { checkForUpdates() }
+        )
+    }
+
+    if (filterDialog) {
+        AlertDialog(
+            onDismissRequest = { filterDialog = false },
+            title = { Text("Default filter for batch scans") },
+            text = {
+                Column {
+                    DocumentFilter.entries.forEach { filter ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onBatchDefaultFilterChange(filter)
+                                    filterDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = filter == batchDefaultFilter,
+                                onClick = {
+                                    onBatchDefaultFilterChange(filter)
+                                    filterDialog = false
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(filter.displayName, fontSize = 14.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { filterDialog = false }) { Text("Close") }
+            }
         )
     }
 
@@ -1292,6 +1558,23 @@ private fun DocumentRow(
                     modifier = Modifier.size(40.dp)
                 )
             }
+            if (document.isLocked) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x99000000))
+                        .padding(5.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = "Locked",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1322,6 +1605,25 @@ private fun DocumentRow(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         color = Brand
+                    )
+                }
+            }
+            if (document.tags.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.LocalOffer,
+                        contentDescription = null,
+                        tint = Brand,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = document.tags.joinToString(", "),
+                        fontSize = 12.sp,
+                        color = Brand,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PointF
+import android.graphics.Typeface
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
@@ -383,6 +384,87 @@ object ImageProcessor {
             }
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * MarkCam stamp: a black band at the bottom with the date-time on the
+     * first line and an optional location on the second. Returns a copy;
+     * the original bitmap is not modified.
+     */
+    fun addTimestampOverlay(
+        bitmap: Bitmap,
+        timestamp: String,
+        locationText: String? = null
+    ): Bitmap {
+        val result = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(result)
+        val textSize = max(bitmap.width, bitmap.height) * 0.028f
+        val padding = textSize * 0.7f
+        val lineHeight = textSize * 1.35f
+        val lines = listOfNotNull(timestamp, locationText?.takeIf { it.isNotBlank() })
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            this.textSize = textSize
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val bandHeight = padding * 2 + lineHeight * lines.size
+        val bandPaint = Paint().apply { color = Color.argb(200, 0, 0, 0) }
+        canvas.drawRect(
+            0f,
+            bitmap.height - bandHeight,
+            bitmap.width.toFloat(),
+            bitmap.height.toFloat(),
+            bandPaint
+        )
+        lines.forEachIndexed { index, line ->
+            val baseline = bitmap.height - bandHeight + padding +
+                textSize + index * lineHeight
+            canvas.drawText(line, padding, baseline, paint)
+        }
+        return result
+    }
+
+    enum class WatermarkPosition { BOTTOM_RIGHT, BOTTOM_LEFT, TOP_RIGHT, TOP_LEFT, CENTER }
+
+    /**
+     * Draws semi-transparent text over a copy of [bitmap] and returns it.
+     * White text with a dark shadow stays readable on light and dark pages.
+     * The original bitmap is not modified.
+     */
+    fun addWatermark(
+        bitmap: Bitmap,
+        text: String,
+        alpha: Int = 110,
+        position: WatermarkPosition = WatermarkPosition.BOTTOM_RIGHT
+    ): Bitmap {
+        val result = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(result)
+        val textSize = max(bitmap.width, bitmap.height) * 0.035f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            this.alpha = alpha
+            this.textSize = textSize
+            typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(4f, 2f, 2f, Color.argb(160, 0, 0, 0))
+        }
+        val padding = textSize * 0.6f
+        val textWidth = paint.measureText(text)
+        val x = when (position) {
+            WatermarkPosition.BOTTOM_RIGHT,
+            WatermarkPosition.TOP_RIGHT -> bitmap.width - padding - textWidth
+            WatermarkPosition.BOTTOM_LEFT,
+            WatermarkPosition.TOP_LEFT -> padding
+            WatermarkPosition.CENTER -> (bitmap.width - textWidth) / 2f
+        }
+        val y = when (position) {
+            WatermarkPosition.BOTTOM_RIGHT,
+            WatermarkPosition.BOTTOM_LEFT -> bitmap.height - padding
+            WatermarkPosition.TOP_RIGHT,
+            WatermarkPosition.TOP_LEFT -> padding + textSize
+            WatermarkPosition.CENTER -> bitmap.height / 2f
+        }
+        canvas.drawText(text, x, y, paint)
+        return result
     }
 
     private fun sampleSize(width: Int, height: Int, maxDimension: Int): Int {

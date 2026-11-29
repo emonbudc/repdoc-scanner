@@ -26,8 +26,8 @@ android {
         applicationId = "com.repdoc.scanner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.1"
+        versionCode = 4
+        versionName = "1.0.2"
 
         buildConfigField("String", "NATIVE_LICENSE_KEY", "\"$nativeLicenseKey\"")
         buildConfigField("String", "UPDATE_REPO", "\"emonbudc/repdoc-scanner\"")
@@ -93,6 +93,8 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

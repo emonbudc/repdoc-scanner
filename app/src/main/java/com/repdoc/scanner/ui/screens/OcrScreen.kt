@@ -1,16 +1,20 @@
 package com.repdoc.scanner.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -28,7 +32,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +58,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.repdoc.scanner.AppViewModel
+import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.OcrLanguage
@@ -82,6 +90,12 @@ fun OcrScreen(
     var language by remember { mutableStateOf(OcrLanguage.BANGLA_ENGLISH) }
     var languageMenu by remember { mutableStateOf(false) }
     var autoStarted by remember(pageId) { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var editedText by remember { mutableStateOf("") }
+    val batchRunning = viewModel.batchOcrRunning
+    val batchProgress = viewModel.batchOcrProgress
+    val pageCount = document?.pages?.size ?: 0
+    val pagesWithText = document?.pages?.count { !it.ocrText.isNullOrBlank() } ?: 0
 
     LaunchedEffect(pageId) {
         if (page == null) return@LaunchedEffect
@@ -239,6 +253,41 @@ fun OcrScreen(
                         Text("Recognize text")
                     }
                 }
+            } else if (editing) {
+                OutlinedTextField(
+                    value = editedText,
+                    onValueChange = { editedText = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .padding(horizontal = 20.dp),
+                    label = { Text("Correct the text") }
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            text = editedText
+                            viewModel.updateOcr(documentId, pageId, editedText)
+                            editing = false
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Brand)
+                    ) {
+                        Text("Save corrections")
+                    }
+                    OutlinedButton(
+                        onClick = { editing = false },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Cancel")
+                    }
+                }
             } else {
                 SelectionContainer {
                     Text(
@@ -246,6 +295,105 @@ fun OcrScreen(
                         modifier = Modifier.padding(20.dp),
                         style = MaterialTheme.typography.bodyLarge
                     )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            editedText = text
+                            editing = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Correct text")
+                    }
+                }
+            }
+            // Batch OCR + TXT export for the whole document.
+            Spacer(Modifier.height(20.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            ) {
+                Text(
+                    text = "Batch OCR",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "$pagesWithText of $pageCount pages have text",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                if (batchProgress != null && (batchRunning || batchProgress.first > 0)) {
+                    val (done, total) = batchProgress
+                    LinearProgressIndicator(
+                        progress = { if (total > 0) done.toFloat() / total else 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Brand
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (batchRunning) "Recognizing page $done of $total…"
+                        else "Done: $done of $total pages",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.runBatchOcr(documentId, language) },
+                        enabled = !batchRunning && pageCount > 0,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Brand)
+                    ) {
+                        Text("OCR all pages")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val combined = withContext(Dispatchers.Default) {
+                                    viewModel.combinedOcrText(documentId)
+                                }
+                                if (combined.isBlank()) {
+                                    Toast.makeText(
+                                        context,
+                                        "No OCR text to export yet",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@launch
+                                }
+                                val safeName = (document?.name ?: "Document")
+                                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                                    .ifBlank { "Document" }
+                                val uri = withContext(Dispatchers.IO) {
+                                    ExportUtils.saveText(context, combined, "$safeName.txt")
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (uri != null) "Saved $safeName.txt to Downloads"
+                                    else "Could not save TXT file",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        enabled = pagesWithText > 0,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Export TXT")
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))

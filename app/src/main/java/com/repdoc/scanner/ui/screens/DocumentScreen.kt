@@ -11,6 +11,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.BrandingWatermark
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.RotateRight
@@ -93,7 +96,7 @@ import java.io.File
 private val Brand = Color(0xFF00B796)
 private val Muted = Color(0xFF9C9C9C)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DocumentScreen(
     documentId: String,
@@ -118,6 +121,14 @@ fun DocumentScreen(
     var exportingImages by remember { mutableStateOf(false) }
     var selectedPage by remember(documentId) { mutableStateOf<Page?>(null) }
     var deletePageTarget by remember { mutableStateOf<Page?>(null) }
+    var tagDialog by remember { mutableStateOf(false) }
+    var setPin by remember { mutableStateOf(false) }
+    var removeLock by remember { mutableStateOf(false) }
+    var watermarkPage by remember { mutableStateOf<Page?>(null) }
+    var watermarkAll by remember { mutableStateOf(false) }
+    val allTags = remember(documents) {
+        documents.flatMap { it.tags }.distinct().sorted()
+    }
 
     if (document == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -265,6 +276,37 @@ fun DocumentScreen(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Watermark all pages") },
+                                    onClick = {
+                                        menuOpen = false
+                                        watermarkAll = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Edit tags") },
+                                    onClick = {
+                                        menuOpen = false
+                                        tagDialog = true
+                                    }
+                                )
+                                if (document.isLocked) {
+                                    DropdownMenuItem(
+                                        text = { Text("Remove lock") },
+                                        onClick = {
+                                            menuOpen = false
+                                            removeLock = true
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Lock document") },
+                                        onClick = {
+                                            menuOpen = false
+                                            setPin = true
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
                                     text = { Text("Rename") },
                                     onClick = {
                                         menuOpen = false
@@ -321,6 +363,9 @@ fun DocumentScreen(
                         }
                         PageAction(Icons.Outlined.Delete, "Delete") {
                             deletePageTarget = page
+                        }
+                        PageAction(Icons.Outlined.BrandingWatermark, "Watermark") {
+                            watermarkPage = page
                         }
                     }
                 } else {
@@ -425,6 +470,187 @@ fun DocumentScreen(
                 }
             }
         }
+    }
+
+    if (tagDialog) {
+        var editTags by remember(document.id) { mutableStateOf(document.tags) }
+        var newTag by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { tagDialog = false },
+            title = { Text("Edit tags") },
+            text = {
+                Column {
+                    if (editTags.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            editTags.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .clickable { editTags = editTags - tag }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = "$tag  ✕",
+                                        fontSize = 12.sp,
+                                        color = Brand
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextField(
+                            value = newTag,
+                            onValueChange = { newTag = it },
+                            singleLine = true,
+                            label = { Text("New tag") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val clean = newTag.trim()
+                                if (clean.isNotBlank() && !editTags.contains(clean)) {
+                                    editTags = editTags + clean
+                                }
+                                newTag = ""
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Brand)
+                        ) {
+                            Text("Add")
+                        }
+                    }
+                    val suggestions = allTags.filterNot { editTags.contains(it) }
+                    if (suggestions.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Used before",
+                            fontSize = 12.sp,
+                            color = Muted
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            suggestions.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable { editTags = editTags + tag }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(text = tag, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Tap a tag to remove it.",
+                        fontSize = 11.sp,
+                        color = Muted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.updateTags(document.id, editTags)
+                        tagDialog = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { tagDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (watermarkPage != null || watermarkAll) {
+        var text by remember { mutableStateOf("Scanned with Repdoc Scanner") }
+        val targetPage = watermarkPage
+        AlertDialog(
+            onDismissRequest = { watermarkPage = null; watermarkAll = false },
+            title = {
+                Text(if (watermarkAll) "Watermark all pages" else "Watermark page")
+            },
+            text = {
+                Column {
+                    TextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        label = { Text("Watermark text") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "The clean original is kept, so the watermark can " +
+                            "be removed by changing the page filter.",
+                        fontSize = 11.sp,
+                        color = Muted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (text.isNotBlank()) {
+                            if (watermarkAll) {
+                                viewModel.applyWatermarkToAllPages(document.id, text)
+                            } else if (targetPage != null) {
+                                viewModel.applyWatermarkToPage(document.id, targetPage.id, text)
+                            }
+                        }
+                        watermarkPage = null
+                        watermarkAll = false
+                    }
+                ) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { watermarkPage = null; watermarkAll = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (setPin) {
+        SetPinDialog(
+            title = "Lock document",
+            onSave = { pin ->
+                viewModel.setDocumentLock(document.id, pin)
+                setPin = false
+            },
+            onDismiss = { setPin = false }
+        )
+    }
+    if (removeLock) {
+        AlertDialog(
+            onDismissRequest = { removeLock = false },
+            title = { Text("Remove lock?") },
+            text = { Text("“${document.name}” will no longer need a PIN to open.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setDocumentLock(document.id, null)
+                        removeLock = false
+                    }
+                ) { Text("Remove lock") }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeLock = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (renameOpen) {

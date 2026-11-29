@@ -12,9 +12,12 @@ import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.data.DocumentRepository
 import com.repdoc.scanner.data.Folder
 import com.repdoc.scanner.data.SearchHit
+import com.repdoc.scanner.util.LockManager
 import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.NativeFilters
+import com.repdoc.scanner.util.OcrEngine
+import com.repdoc.scanner.util.OcrLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
@@ -37,9 +40,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         application.getSharedPreferences("repdoc_settings", Context.MODE_PRIVATE)
             .getBoolean("auto_save", true)
     )
+    private val settingsPrefs =
+        application.getSharedPreferences("repdoc_settings", Context.MODE_PRIVATE)
+    var batchAutoBorder by mutableStateOf(
+        settingsPrefs.getBoolean("batch_auto_border", true)
+    )
+    var batchDefaultFilter by mutableStateOf(
+        DocumentFilter.entries.firstOrNull {
+            it.name == settingsPrefs.getString("batch_default_filter", null)
+        } ?: DocumentFilter.MAGIC_COLOR
+    )
     var editingDocumentId by mutableStateOf<String?>(null)
     var editingPageId by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
+    var batchOcrRunning by mutableStateOf(false)
+    var batchOcrProgress by mutableStateOf<Pair<Int, Int>?>(null)
 
     init {
         viewModelScope.launch(Dispatchers.Default) {
@@ -60,6 +75,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .edit()
             .putBoolean("auto_save", enabled)
             .apply()
+    }
+
+    fun updateBatchAutoBorder(enabled: Boolean) {
+        batchAutoBorder = enabled
+        settingsPrefs.edit().putBoolean("batch_auto_border", enabled).apply()
+    }
+
+    fun updateBatchDefaultFilter(filter: DocumentFilter) {
+        batchDefaultFilter = filter
+        settingsPrefs.edit().putString("batch_default_filter", filter.name).apply()
     }
 
     fun reload() {
@@ -131,7 +156,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         pendingBitmaps = bitmaps
         pendingIndex = 0
         pendingBitmap = bitmaps.first()
-        selectedFilter = DocumentFilter.MAGIC_COLOR
+        selectedFilter = batchDefaultFilter
         editingDocumentId = null
         editingPageId = null
     }
@@ -140,7 +165,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (pendingIndex + 1 < pendingBitmaps.size) {
             pendingIndex += 1
             pendingBitmap = pendingBitmaps[pendingIndex]
-            selectedFilter = DocumentFilter.MAGIC_COLOR
+            selectedFilter = batchDefaultFilter
             return pendingBitmap
         }
         pendingBitmaps = emptyList()
@@ -173,6 +198,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateOcr(id: String, pageId: String, text: String): Job =
         viewModelScope.launch { repository.updatePageOcr(id, pageId, text) }
+
+    /**
+     * Runs OCR over every page of a document, one page at a time, saving each
+     * page's text as it finishes. Runs in viewModelScope, so it keeps going
+     * while the app is in the foreground even if the OCR screen is left.
+     * Progress is exposed as [batchOcrProgress] (done, total).
+     */
+    fun runBatchOcr(documentId: String, language: OcrLanguage) {
+        if (batchOcrRunning) return
+        viewModelScope.launch {
+            batchOcrRunning = true
+            try {
+                val pages = repository.document(documentId)?.pages.orEmpty()
+                batchOcrProgress = 0 to pages.size
+                var done = 0
+                for (page in pages) {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        ImageProcessor.decodeFile(page.imagePath, 2400)
+                    }
+                    if (bitmap != null) {
+                        val text = runCatching {
+                            OcrEngine.recognize(getApplication(), bitmap, language)
+                        }.getOrDefault("")
+                        if (text.isNotBlank()) {
+                            repository.updatePageOcr(documentId, page.id, text)
+                        }
+                        bitmap.recycle()
+                    }
+                    done++
+                    batchOcrProgress = done to pages.size
+                }
+            } finally {
+                batchOcrRunning = false
+            }
+        }
+    }
+
+    /** All pages' OCR text joined with page separators, for TXT export. */
+    fun combinedOcrText(documentId: String): String {
+        val doc = repository.document(documentId) ?: return ""
+        return doc.pages.mapIndexed { index, page ->
+            "--- Page ${index + 1} ---\n${page.ocrText.orEmpty()}"
+        }.joinToString("\n\n")
+    }
 
     fun deletePage(documentId: String, pageId: String) {
         viewModelScope.launch { repository.deletePage(documentId, pageId) }
@@ -246,6 +315,80 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Draws [text] over one page. The clean original in originalImagePath
+     * is kept (updateOriginal = false), so removing the filter restores the
+     * page without the watermark.
+     */
+    fun applyWatermarkToPage(documentId: String, pageId: String, text: String) {
+        viewModelScope.launch {
+            busy = true
+            try {
+                val doc = repository.documents.value.firstOrNull { it.id == documentId }
+                    ?: return@launch
+                val page = doc.pages.firstOrNull { it.id == pageId } ?: return@launch
+                val marked = withContext(Dispatchers.Default) {
+                    val source = ImageProcessor.decodeFile(page.imagePath) ?: return@withContext null
+                    try {
+                        ImageProcessor.addWatermark(source, text)
+                    } finally {
+                        source.recycle()
+                    }
+                } ?: return@launch
+                try {
+                    repository.replacePageImage(
+                        documentId,
+                        pageId,
+                        marked,
+                        updateOriginal = false,
+                        filterName = page.filterName,
+                        updateFilter = false
+                    )
+                } finally {
+                    marked.recycle()
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Same as [applyWatermarkToPage], for every page of the document. */
+    fun applyWatermarkToAllPages(documentId: String, text: String) {
+        viewModelScope.launch {
+            busy = true
+            try {
+                val doc = repository.documents.value.firstOrNull { it.id == documentId }
+                    ?: return@launch
+                for (page in doc.pages) {
+                    val marked = withContext(Dispatchers.Default) {
+                        val source = ImageProcessor.decodeFile(page.imagePath)
+                            ?: return@withContext null
+                        try {
+                            ImageProcessor.addWatermark(source, text)
+                        } finally {
+                            source.recycle()
+                        }
+                    } ?: continue
+                    try {
+                        repository.replacePageImage(
+                            documentId,
+                            page.id,
+                            marked,
+                            updateOriginal = false,
+                            filterName = page.filterName,
+                            updateFilter = false
+                        )
+                    } finally {
+                        marked.recycle()
+                    }
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun rotatePage(documentId: String, pageId: String, degrees: Int = 90) {
         viewModelScope.launch {
             busy = true
@@ -299,8 +442,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.moveDocumentToFolder(documentId, folderId) }
     }
 
-    fun search(query: String, folderId: String? = null): List<SearchHit> =
-        repository.search(query, folderId)
+    fun search(query: String, folderId: String? = null, tag: String? = null): List<SearchHit> =
+        repository.search(query, folderId, tag)
+
+    var selectedTag by mutableStateOf<String?>(null)
+
+    fun updateTags(id: String, tags: List<String>) {
+        viewModelScope.launch { repository.updateTags(id, tags) }
+    }
+
+    /** Session-only unlocks: cleared when the app process dies. */
+    var unlockedDocumentIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var unlockedFolderIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    fun unlockDocument(id: String) {
+        unlockedDocumentIds = unlockedDocumentIds + id
+    }
+
+    fun unlockFolder(id: String) {
+        unlockedFolderIds = unlockedFolderIds + id
+    }
+
+    fun setDocumentLock(id: String, pin: String?) {
+        viewModelScope.launch {
+            val hash = pin?.takeIf { it.isNotBlank() }?.let { LockManager.hashPin(id, it) }
+            repository.setDocumentLock(id, hash)
+            if (hash == null) unlockedDocumentIds = unlockedDocumentIds - id
+        }
+    }
+
+    fun setFolderLock(id: String, pin: String?) {
+        viewModelScope.launch {
+            val hash = pin?.takeIf { it.isNotBlank() }?.let { LockManager.hashPin(id, it) }
+            repository.setFolderLock(id, hash)
+            if (hash == null) unlockedFolderIds = unlockedFolderIds - id
+        }
+    }
 
     fun resetPending() {
         pendingBitmap = null
