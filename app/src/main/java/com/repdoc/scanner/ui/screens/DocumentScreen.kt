@@ -83,6 +83,7 @@ import coil.compose.AsyncImage
 import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.R
 import com.repdoc.scanner.data.Page
+import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
@@ -123,6 +124,9 @@ fun DocumentScreen(
     var exporting by remember { mutableStateOf(false) }
     var exportingImages by remember { mutableStateOf(false) }
     var selectedPage by remember(documentId) { mutableStateOf<Page?>(null) }
+    var multiSelected by remember(documentId) { mutableStateOf<Set<String>>(emptySet()) }
+    var filterMenuOpen by remember { mutableStateOf(false) }
+    var deleteMultiOpen by remember { mutableStateOf(false) }
     var deletePageTarget by remember { mutableStateOf<Page?>(null) }
     var tagDialog by remember { mutableStateOf(false) }
     var setPin by remember { mutableStateOf(false) }
@@ -311,13 +315,23 @@ fun DocumentScreen(
             TopAppBar(
                 title = {
                     Text(
-                        if (selectedPage != null) "1 selected" else document.name,
+                        when {
+                            multiSelected.isNotEmpty() -> "${multiSelected.size} selected"
+                            selectedPage != null -> "1 selected"
+                            else -> document.name
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = { if (selectedPage != null) selectedPage = null else onBack() }) {
+                    IconButton(onClick = {
+                        when {
+                            multiSelected.isNotEmpty() -> multiSelected = emptySet()
+                            selectedPage != null -> selectedPage = null
+                            else -> onBack()
+                        }
+                    }) {
                         Icon(
                             Icons.Outlined.ArrowBack,
                             contentDescription = "Back"
@@ -325,7 +339,7 @@ fun DocumentScreen(
                     }
                 },
                 actions = {
-                    if (selectedPage == null) {
+                    if (selectedPage == null && multiSelected.isEmpty()) {
                         IconButton(onClick = onImportPage) {
                             Icon(Icons.Outlined.PhotoLibrary, contentDescription = "Import page")
                         }
@@ -431,7 +445,58 @@ fun DocumentScreen(
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
                 val page = selectedPage
-                if (page != null) {
+                if (multiSelected.isNotEmpty()) {
+                    val ids = multiSelected.toList()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.rotatePages(document.id, ids)
+                                multiSelected = emptySet()
+                            },
+                            enabled = !viewModel.busy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Rotate")
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { filterMenuOpen = true },
+                                enabled = !viewModel.busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Filter")
+                            }
+                            DropdownMenu(
+                                expanded = filterMenuOpen,
+                                onDismissRequest = { filterMenuOpen = false }
+                            ) {
+                                DocumentFilter.entries.forEach { filter ->
+                                    DropdownMenuItem(
+                                        text = { Text(filter.displayName) },
+                                        onClick = {
+                                            filterMenuOpen = false
+                                            viewModel.applyFilterToPages(document.id, ids, filter)
+                                            multiSelected = emptySet()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { deleteMultiOpen = true },
+                            enabled = !viewModel.busy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Delete")
+                        }
+                    }
+                } else if (page != null) {
                     val index = document.pages.indexOfFirst { it.id == page.id }
                     Row(
                         modifier = Modifier
@@ -533,12 +598,22 @@ fun DocumentScreen(
                         PageTile(
                             index = index,
                             page = page,
-                            selected = selectedPage?.id == page.id,
+                            selected = selectedPage?.id == page.id ||
+                                page.id in multiSelected,
                             onClick = {
-                                if (selectedPage != null) selectedPage = page
+                                if (multiSelected.isNotEmpty()) {
+                                    multiSelected = if (page.id in multiSelected) {
+                                        multiSelected - page.id
+                                    } else {
+                                        multiSelected + page.id
+                                    }
+                                } else if (selectedPage != null) selectedPage = page
                                 else onOpenPage(page.id)
                             },
-                            onLongClick = { selectedPage = page },
+                            onLongClick = {
+                                selectedPage = null
+                                multiSelected = multiSelected + page.id
+                            },
                             onEdit = { onEditPage(page.id) }
                         )
                     }
@@ -559,6 +634,10 @@ fun DocumentScreen(
                                 ocrBusy -> "Recognizing text…"
                                 exportingImages -> "Exporting images…"
                                 exporting -> "Creating PDF…"
+                                viewModel.batchEditProgress != null -> {
+                                    val (done, total) = viewModel.batchEditProgress!!
+                                    "Editing page $done of $total…"
+                                }
                                 else -> "Working…"
                             }
                         )
@@ -792,6 +871,27 @@ fun DocumentScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deletePageTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (deleteMultiOpen) {
+        val count = multiSelected.size
+        AlertDialog(
+            onDismissRequest = { deleteMultiOpen = false },
+            title = { Text("Delete $count pages?") },
+            text = { Text("This removes the selected pages from the document.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deletePages(document.id, multiSelected.toList())
+                        multiSelected = emptySet()
+                        deleteMultiOpen = false
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteMultiOpen = false }) { Text("Cancel") }
             }
         )
     }
