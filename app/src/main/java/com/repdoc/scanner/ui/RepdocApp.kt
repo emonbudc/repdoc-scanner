@@ -43,6 +43,7 @@ import com.repdoc.scanner.ui.screens.PdfToolType
 import com.repdoc.scanner.ui.screens.PdfToolsScreen
 import com.repdoc.scanner.ui.screens.QrScreen
 import com.repdoc.scanner.ui.widget.RepdocWidgetProvider
+import com.repdoc.scanner.util.DocxExporter
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
@@ -409,6 +410,67 @@ fun RepdocApp(
             onQr = { screen = Screen.Qr },
             onOffice = { openOfficePicker() },
             onPdfTool = { tool -> screen = Screen.PdfTools(tool) },
+            onShareDocument = { doc ->
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) { PdfExporter.export(context, doc) }
+                    if (file == null) {
+                        Toast.makeText(context, "Could not create PDF", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val downloadsUri = withContext(Dispatchers.IO) {
+                        ExportUtils.saveToDownloads(context, file, file.name, "application/pdf")
+                    }
+                    val uri = downloadsUri
+                        ?: FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file
+                        )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share PDF"))
+                }
+            },
+            onExportWord = { doc ->
+                scope.launch {
+                    val texts = withContext(Dispatchers.IO) {
+                        doc.pages.mapNotNull { it.ocrText?.takeIf { text -> text.isNotBlank() } }
+                    }
+                    if (texts.isEmpty()) {
+                        Toast.makeText(
+                            context,
+                            "No OCR text yet — run OCR first",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@launch
+                    }
+                    val safeName = doc.name
+                        .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                        .ifBlank { "Document" }
+                    val temp = withContext(Dispatchers.IO) {
+                        File(context.cacheDir, "doc_${System.currentTimeMillis()}.docx")
+                            .also { DocxExporter.export(texts, it) }
+                    }
+                    val uri = withContext(Dispatchers.IO) {
+                        ExportUtils.saveToDownloads(
+                            context,
+                            temp,
+                            "$safeName.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        )
+                    }
+                    temp.delete()
+                    Toast.makeText(
+                        context,
+                        if (uri != null) "Saved $safeName.docx to Downloads"
+                        else "Could not save Word file",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
             onDelete = viewModel::delete,
             onExportPdfs = { ids ->
                 scope.launch {
