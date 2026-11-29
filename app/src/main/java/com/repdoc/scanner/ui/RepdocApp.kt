@@ -21,6 +21,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.ui.screens.CameraScreen
+import com.repdoc.scanner.ui.screens.CaptureMode
 import com.repdoc.scanner.ui.screens.CropScreen
 import com.repdoc.scanner.ui.screens.DocumentScreen
 import com.repdoc.scanner.ui.screens.FilterScreen
@@ -31,6 +32,7 @@ import com.repdoc.scanner.ui.screens.OcrScreen
 import com.repdoc.scanner.ui.screens.PageViewerScreen
 import com.repdoc.scanner.ui.screens.PdfToolType
 import com.repdoc.scanner.ui.screens.PdfToolsScreen
+import com.repdoc.scanner.ui.screens.QrScreen
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
@@ -50,6 +52,7 @@ sealed interface Screen {
     data object Filter : Screen
     data object IdCard : Screen
     data object Gallery : Screen
+    data object Qr : Screen
     data class PdfTools(val tool: PdfToolType) : Screen
     data class Document(val id: String) : Screen
     data class PageViewer(val documentId: String, val pageId: String) : Screen
@@ -62,6 +65,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
     val documents by viewModel.documents.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    var cameraMode by remember { mutableStateOf(CaptureMode.SINGLE) }
     var importExportType by remember { mutableStateOf<ImportExportType?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -76,6 +80,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             Screen.Filter -> Screen.Crop
             Screen.IdCard -> Screen.Home
             Screen.Gallery -> currentDocumentScreen(viewModel)
+            Screen.Qr -> Screen.Home
             is Screen.PdfTools -> Screen.Home
             is Screen.Document -> Screen.Home
             is Screen.PageViewer -> Screen.Document(current.documentId)
@@ -237,6 +242,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 screen = Screen.Ocr(documentId, pageId, autoRun = true)
             },
             onScan = {
+                cameraMode = CaptureMode.SINGLE
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
@@ -253,6 +259,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 viewModel.activeDocumentId = null
                 screen = Screen.IdCard
             },
+            onQr = { screen = Screen.Qr },
             onPdfTool = { tool -> screen = Screen.PdfTools(tool) },
             onDelete = viewModel::delete,
             onRename = viewModel::rename,
@@ -277,6 +284,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
         )
 
         Screen.Camera -> CameraScreen(
+            initialMode = cameraMode,
             onClose = { goBack() },
             onCaptured = { paths ->
                 scope.launch {
@@ -422,6 +430,16 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             }
         )
 
+        Screen.Qr -> QrScreen(
+            onBack = { screen = Screen.Home },
+            onScan = {
+                cameraMode = CaptureMode.QR
+                viewModel.beginNewPage()
+                viewModel.activeDocumentId = null
+                screen = Screen.Camera
+            }
+        )
+
         is Screen.PdfTools -> PdfToolsScreen(
             tool = current.tool,
             onBack = { screen = Screen.Home }
@@ -432,6 +450,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             viewModel = viewModel,
             onBack = { screen = Screen.Home },
             onAddPage = {
+                cameraMode = CaptureMode.SINGLE
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = current.id
                 screen = Screen.Camera

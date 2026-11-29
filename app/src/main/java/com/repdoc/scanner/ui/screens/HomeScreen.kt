@@ -119,6 +119,7 @@ fun HomeScreen(
     onMoveDocument: (String, String?) -> Unit,
     onSearch: (String, String?, String?) -> List<SearchHit>,
     onIdCard: () -> Unit,
+    onQr: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
     autoSave: Boolean,
     onAutoSaveChange: (Boolean) -> Unit,
@@ -221,6 +222,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                     onScan = onScan,
                     onImport = onImportImage,
+                    onQr = onQr,
                     onFiles = { selectedTabName = HomeTab.FILES.name }
                 )
                 selectedTab == HomeTab.ME -> MeContent(
@@ -1106,6 +1108,7 @@ private fun ToolsContent(
     modifier: Modifier,
     onScan: () -> Unit,
     onImport: () -> Unit,
+    onQr: () -> Unit,
     onFiles: () -> Unit
 ) {
     Column(
@@ -1143,6 +1146,16 @@ private fun ToolsContent(
                 onClick = onFiles,
                 modifier = Modifier.weight(1f)
             )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolCard(
+                title = "QR Scan",
+                subtitle = "Read QR and barcodes",
+                icon = R.drawable.ic_qr_scan,
+                onClick = onQr,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
