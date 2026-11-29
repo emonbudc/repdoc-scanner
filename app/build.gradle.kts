@@ -117,5 +117,9 @@ dependencies {
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // SPIKE (phase 3, 4.6): is Apache POI usable on Android? Build + APK size
+    // will decide. Revert this line if the spike fails — the hand-written
+    // OOXML reader (OfficeConverter) is the fallback and needs no POI.
+    implementation("org.apache.poi:poi-ooxml:5.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
