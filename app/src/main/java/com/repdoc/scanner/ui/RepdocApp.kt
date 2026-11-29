@@ -281,6 +281,27 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             onQr = { screen = Screen.Qr },
             onPdfTool = { tool -> screen = Screen.PdfTools(tool) },
             onDelete = viewModel::delete,
+            onExportPdfs = { ids ->
+                scope.launch {
+                    var saved = 0
+                    withContext(Dispatchers.IO) {
+                        for (id in ids) {
+                            val doc = viewModel.document(id) ?: continue
+                            val file = PdfExporter.export(context, doc) ?: continue
+                            val uri = ExportUtils.saveToDownloads(
+                                context, file, file.name, "application/pdf"
+                            )
+                            if (uri != null) saved++
+                        }
+                    }
+                    Toast.makeText(
+                        context,
+                        if (saved > 0) "Saved $saved PDFs to Downloads"
+                        else "Could not export PDFs",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
             onRename = viewModel::rename,
             onCreateFolder = { name -> viewModel.createFolder(name) },
             onRenameFolder = { id, name -> viewModel.renameFolder(id, name) },
