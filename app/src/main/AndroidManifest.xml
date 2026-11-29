@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Signature-level permission for the public OCR API (phase 3, 4.10). -->
+    <permission
+        android:name="com.repdoc.scanner.permission.OCR_API"
+        android:protectionLevel="signature" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
@@ -64,6 +69,12 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <provider
+            android:name=".api.RepdocOcrProvider"
+            android:authorities="com.repdoc.scanner.ocr"
+            android:exported="true"
+            android:permission="com.repdoc.scanner.permission.OCR_API" />
     </application>
 
 </manifest>
