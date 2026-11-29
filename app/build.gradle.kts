@@ -26,8 +26,8 @@ android {
         applicationId = "com.repdoc.scanner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.2"
+        versionCode = 5
+        versionName = "1.0.3"
 
         buildConfigField("String", "NATIVE_LICENSE_KEY", "\"$nativeLicenseKey\"")
         buildConfigField("String", "UPDATE_REPO", "\"emonbudc/repdoc-scanner\"")
