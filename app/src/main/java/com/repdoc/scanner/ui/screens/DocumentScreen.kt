@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.BrandingWatermark
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.RotateRight
@@ -123,6 +124,8 @@ fun DocumentScreen(
     var tagDialog by remember { mutableStateOf(false) }
     var setPin by remember { mutableStateOf(false) }
     var removeLock by remember { mutableStateOf(false) }
+    var watermarkPage by remember { mutableStateOf<Page?>(null) }
+    var watermarkAll by remember { mutableStateOf(false) }
     val allTags = remember(documents) {
         documents.flatMap { it.tags }.distinct().sorted()
     }
@@ -273,6 +276,13 @@ fun DocumentScreen(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Watermark all pages") },
+                                    onClick = {
+                                        menuOpen = false
+                                        watermarkAll = true
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Edit tags") },
                                     onClick = {
                                         menuOpen = false
@@ -353,6 +363,9 @@ fun DocumentScreen(
                         }
                         PageAction(Icons.Outlined.Delete, "Delete") {
                             deletePageTarget = page
+                        }
+                        PageAction(Icons.Outlined.BrandingWatermark, "Watermark") {
+                            watermarkPage = page
                         }
                     }
                 } else {
@@ -558,6 +571,55 @@ fun DocumentScreen(
             },
             dismissButton = {
                 TextButton(onClick = { tagDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (watermarkPage != null || watermarkAll) {
+        var text by remember { mutableStateOf("Scanned with Repdoc Scanner") }
+        val targetPage = watermarkPage
+        AlertDialog(
+            onDismissRequest = { watermarkPage = null; watermarkAll = false },
+            title = {
+                Text(if (watermarkAll) "Watermark all pages" else "Watermark page")
+            },
+            text = {
+                Column {
+                    TextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        label = { Text("Watermark text") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "The clean original is kept, so the watermark can " +
+                            "be removed by changing the page filter.",
+                        fontSize = 11.sp,
+                        color = Muted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (text.isNotBlank()) {
+                            if (watermarkAll) {
+                                viewModel.applyWatermarkToAllPages(document.id, text)
+                            } else if (targetPage != null) {
+                                viewModel.applyWatermarkToPage(document.id, targetPage.id, text)
+                            }
+                        }
+                        watermarkPage = null
+                        watermarkAll = false
+                    }
+                ) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { watermarkPage = null; watermarkAll = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }

@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -86,7 +87,8 @@ enum class PdfToolType(
     MERGE("Merge PDFs", "Combine PDFs into one file", R.drawable.ic_pdf_merge),
     REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder),
     SPLIT("Split PDF", "Extract selected pages", R.drawable.ic_pdf_split),
-    COMPRESS("Compress PDF", "Make the file smaller", R.drawable.ic_pdf_compress)
+    COMPRESS("Compress PDF", "Make the file smaller", R.drawable.ic_pdf_compress),
+    WATERMARK("Watermark PDF", "Add text to every page", R.drawable.ic_pdf_watermark)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,6 +111,7 @@ fun PdfToolsScreen(
     var quality by remember { mutableStateOf(60) }
     var originalSize by remember { mutableStateOf(-1L) }
     var compressedSize by remember { mutableStateOf<Long?>(null) }
+    var watermarkText by remember { mutableStateOf("Scanned with Repdoc Scanner") }
 
     fun reset() {
         pages = emptyList()
@@ -136,6 +139,7 @@ fun PdfToolsScreen(
                     PdfToolType.REORDER -> PdfImporter.import(context, uri, 100, 1400)
                     PdfToolType.SPLIT -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.COMPRESS -> emptyList()
+                    PdfToolType.WATERMARK -> emptyList()
                     PdfToolType.MERGE -> emptyList()
                 }
             }
@@ -145,7 +149,9 @@ fun PdfToolsScreen(
             names = listOf(name)
             originalSize = size
             compressedSize = null
-            if (rendered.isEmpty() && tool != PdfToolType.COMPRESS) {
+            if (rendered.isEmpty() && tool != PdfToolType.COMPRESS &&
+                tool != PdfToolType.WATERMARK
+            ) {
                 Toast.makeText(context, "Could not read PDF", Toast.LENGTH_SHORT).show()
             }
             busy = false
@@ -301,12 +307,37 @@ fun PdfToolsScreen(
         }
     }
 
+    fun saveWatermark() {
+        scope.launch {
+            busy = true
+            val uri = uris.firstOrNull()
+            val temp = File(context.cacheDir, "watermarked_${System.currentTimeMillis()}.pdf")
+            val ok = withContext(Dispatchers.IO) {
+                if (uri != null) PdfTools.addWatermarkToPdf(context, uri, watermarkText, temp)
+                else false
+            }
+            if (ok) {
+                val name = "${sourceName}_watermarked.pdf"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(context, temp, name, "application/pdf")
+                }
+                status = if (saved != null) "Watermarked PDF saved to Downloads"
+                else "Could not save PDF"
+            } else {
+                status = "Could not add a watermark to this PDF"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
     val canSave = when (tool) {
         PdfToolType.TO_IMAGE -> pages.isNotEmpty()
         PdfToolType.MERGE -> uris.isNotEmpty()
         PdfToolType.REORDER -> pages.isNotEmpty()
         PdfToolType.SPLIT -> selectedPages.isNotEmpty()
         PdfToolType.COMPRESS -> uris.isNotEmpty()
+        PdfToolType.WATERMARK -> uris.isNotEmpty() && watermarkText.isNotBlank()
     }
     val actionLabel = when (tool) {
         PdfToolType.TO_IMAGE -> "Save ${pages.size} images"
@@ -314,6 +345,7 @@ fun PdfToolsScreen(
         PdfToolType.REORDER -> "Save reordered PDF"
         PdfToolType.SPLIT -> "Save ${selectedPages.size} pages as PDF"
         PdfToolType.COMPRESS -> "Compress PDF"
+        PdfToolType.WATERMARK -> "Add watermark"
     }
 
     Scaffold(
@@ -357,6 +389,7 @@ fun PdfToolsScreen(
                                 PdfToolType.REORDER -> saveReordered()
                                 PdfToolType.SPLIT -> saveSplit()
                                 PdfToolType.COMPRESS -> compressPdf()
+                                PdfToolType.WATERMARK -> saveWatermark()
                             }
                         },
                         enabled = canSave && !busy,
@@ -405,6 +438,10 @@ fun PdfToolsScreen(
                     quality = quality,
                     onQualityChange = { quality = it }
                 )
+                tool == PdfToolType.WATERMARK && uris.isNotEmpty() -> WatermarkContent(
+                    text = watermarkText,
+                    onTextChange = { watermarkText = it }
+                )
                 pages.isNotEmpty() -> ImageGrid(pages)
                 else -> EmptyPdfContent(
                     tool = tool,
@@ -448,6 +485,39 @@ private fun formatSize(bytes: Long): String {
     val kb = bytes / 1024.0
     if (kb < 1024) return "%.1f KB".format(kb)
     return "%.1f MB".format(kb / 1024.0)
+}
+
+@Composable
+private fun WatermarkContent(
+    text: String,
+    onTextChange: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Text(
+            text = "Watermark text",
+            fontSize = 12.sp,
+            color = Muted
+        )
+        Spacer(Modifier.height(8.dp))
+        TextField(
+            value = text,
+            onValueChange = onTextChange,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "The text is drawn semi-transparent at the bottom-right " +
+                "of every page, in white with a dark shadow so it stays " +
+                "readable on light and dark pages.",
+            fontSize = 12.sp,
+            color = Muted
+        )
+    }
 }
 
 @Composable

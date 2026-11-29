@@ -315,6 +315,80 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Draws [text] over one page. The clean original in originalImagePath
+     * is kept (updateOriginal = false), so removing the filter restores the
+     * page without the watermark.
+     */
+    fun applyWatermarkToPage(documentId: String, pageId: String, text: String) {
+        viewModelScope.launch {
+            busy = true
+            try {
+                val doc = repository.documents.value.firstOrNull { it.id == documentId }
+                    ?: return@launch
+                val page = doc.pages.firstOrNull { it.id == pageId } ?: return@launch
+                val marked = withContext(Dispatchers.Default) {
+                    val source = ImageProcessor.decodeFile(page.imagePath) ?: return@withContext null
+                    try {
+                        ImageProcessor.addWatermark(source, text)
+                    } finally {
+                        source.recycle()
+                    }
+                } ?: return@launch
+                try {
+                    repository.replacePageImage(
+                        documentId,
+                        pageId,
+                        marked,
+                        updateOriginal = false,
+                        filterName = page.filterName,
+                        updateFilter = false
+                    )
+                } finally {
+                    marked.recycle()
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Same as [applyWatermarkToPage], for every page of the document. */
+    fun applyWatermarkToAllPages(documentId: String, text: String) {
+        viewModelScope.launch {
+            busy = true
+            try {
+                val doc = repository.documents.value.firstOrNull { it.id == documentId }
+                    ?: return@launch
+                for (page in doc.pages) {
+                    val marked = withContext(Dispatchers.Default) {
+                        val source = ImageProcessor.decodeFile(page.imagePath)
+                            ?: return@withContext null
+                        try {
+                            ImageProcessor.addWatermark(source, text)
+                        } finally {
+                            source.recycle()
+                        }
+                    } ?: continue
+                    try {
+                        repository.replacePageImage(
+                            documentId,
+                            page.id,
+                            marked,
+                            updateOriginal = false,
+                            filterName = page.filterName,
+                            updateFilter = false
+                        )
+                    } finally {
+                        marked.recycle()
+                    }
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun rotatePage(documentId: String, pageId: String, degrees: Int = 90) {
         viewModelScope.launch {
             busy = true

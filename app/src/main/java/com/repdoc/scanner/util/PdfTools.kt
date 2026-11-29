@@ -160,6 +160,50 @@ object PdfTools {
         }.getOrDefault(0L)
     }
 
+    /**
+     * Draws [text] on every page (bottom-right, semi-transparent) and writes
+     * the result out. Returns true on success. Pages become images (same as
+     * compress/merge) — the watermark is baked into the rendered pages.
+     */
+    fun addWatermarkToPdf(context: Context, uri: Uri, text: String, output: File): Boolean {
+        if (text.isBlank()) return false
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                PdfRenderer(descriptor).use { renderer ->
+                    val bitmaps = ArrayList<Bitmap>()
+                    try {
+                        for (index in 0 until min(renderer.pageCount, 300)) {
+                            renderer.openPage(index).use { page ->
+                                val longest = max(page.width, page.height).coerceAtLeast(1)
+                                val scale = min(2.0f, 1600f / longest)
+                                val width = (page.width * scale).roundToInt().coerceAtLeast(1)
+                                val height = (page.height * scale).roundToInt().coerceAtLeast(1)
+                                val bitmap = Bitmap.createBitmap(
+                                    width,
+                                    height,
+                                    Bitmap.Config.ARGB_8888
+                                )
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(
+                                    bitmap,
+                                    null,
+                                    null,
+                                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                                )
+                                val marked = ImageProcessor.addWatermark(bitmap, text)
+                                bitmap.recycle()
+                                bitmaps.add(marked)
+                            }
+                        }
+                        bitmaps.isNotEmpty() && createPdf(bitmaps, output)
+                    } finally {
+                        bitmaps.forEach { it.recycle() }
+                    }
+                }
+            } ?: false
+        }.getOrDefault(false)
+    }
+
     fun split(context: Context, uri: Uri, pageIndices: List<Int>, output: File): Int {
         if (pageIndices.isEmpty()) return 0
         return runCatching {
