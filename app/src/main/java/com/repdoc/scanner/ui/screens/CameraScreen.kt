@@ -22,6 +22,8 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,6 +89,7 @@ import coil.compose.AsyncImage
 import com.repdoc.scanner.util.AutoCrop
 import com.repdoc.scanner.util.BarcodeScanner
 import com.repdoc.scanner.util.ImageProcessor
+import com.repdoc.scanner.util.ObjectCounter
 import com.repdoc.scanner.util.QrHistory
 import java.io.File
 import java.text.SimpleDateFormat
@@ -106,7 +109,8 @@ enum class CaptureMode(val label: String) {
     SINGLE("Single"),
     BATCH("Batch"),
     QR("QR"),
-    RECEIPT("Receipt")
+    RECEIPT("Receipt"),
+    COUNT("Count")
 }
 
 @Composable
@@ -167,6 +171,9 @@ fun CameraScreen(
     var qrResult by remember { mutableStateOf<BarcodeScanner.Result?>(null) }
     var qrPaused by remember { mutableStateOf(false) }
     val qrPausedState = rememberUpdatedState(qrPaused)
+    var liveCount by remember { mutableStateOf<Int?>(null) }
+    var countResult by remember { mutableStateOf<Pair<Int, File>?>(null) }
+    val lastCountAt = remember { AtomicLong(0L) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -274,6 +281,32 @@ fun CameraScreen(
         }
     }
 
+    /** Shared post-save step: batch accumulates, QR needs no file, Count
+     *  shows its result dialog first, everything else goes straight on. */
+    fun afterSaved(file: File) {
+        capturedFiles.add(file)
+        when (modeState.value) {
+            CaptureMode.BATCH, CaptureMode.QR -> Unit
+            CaptureMode.COUNT -> {
+                scope.launch {
+                    val counted = withContext(Dispatchers.IO) {
+                        ImageProcessor.decodeFile(file.absolutePath, 1200)?.let { bmp ->
+                            val result = ObjectCounter.count(bmp)
+                            bmp.recycle()
+                            result.count
+                        }
+                    }
+                    if (counted != null) {
+                        countResult = counted to file
+                    } else {
+                        onCapturedState.value(listOf(file.absolutePath))
+                    }
+                }
+            }
+            else -> onCapturedState.value(listOf(file.absolutePath))
+        }
+    }
+
     fun capture() {
         val capture = imageCapture ?: return
         if (capturingState.value) return
@@ -289,21 +322,9 @@ fun CameraScreen(
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     capturing = false
                     if (markCamState.value) {
-                        applyMarkCam(file) {
-                            capturedFiles.add(file)
-                            if (modeState.value != CaptureMode.BATCH &&
-                                modeState.value != CaptureMode.QR
-                            ) {
-                                onCapturedState.value(listOf(file.absolutePath))
-                            }
-                        }
+                        applyMarkCam(file) { afterSaved(file) }
                     } else {
-                        capturedFiles.add(file)
-                        if (modeState.value != CaptureMode.BATCH &&
-                            modeState.value != CaptureMode.QR
-                        ) {
-                            onCapturedState.value(listOf(file.absolutePath))
-                        }
+                        afterSaved(file)
                     }
                 }
 
@@ -361,6 +382,28 @@ fun CameraScreen(
                                                     HapticFeedbackType.LongPress
                                                 )
                                             }
+                                        }
+                                    }
+                                    return@setAnalyzer
+                                }
+                                // Count mode: live object count (throttled).
+                                if (modeState.value == CaptureMode.COUNT) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastCountAt.get() >= 500) {
+                                        lastCountAt.set(now)
+                                        val buffer = imageProxy.planes[0].buffer
+                                        val bitmap = android.graphics.Bitmap.createBitmap(
+                                            imageProxy.width,
+                                            imageProxy.height,
+                                            android.graphics.Bitmap.Config.ARGB_8888
+                                        )
+                                        bitmap.copyPixelsFromBuffer(buffer)
+                                        val scaled = ImageProcessor.scaled(bitmap, 800)
+                                        val result = ObjectCounter.count(scaled)
+                                        if (scaled !== bitmap) scaled.recycle()
+                                        bitmap.recycle()
+                                        ContextCompat.getMainExecutor(context).execute {
+                                            liveCount = result.count
                                         }
                                     }
                                     return@setAnalyzer
@@ -455,6 +498,8 @@ fun CameraScreen(
                 text = when {
                     mode == CaptureMode.QR -> "Point at a QR or barcode"
                     mode == CaptureMode.RECEIPT -> "Point at a receipt"
+                    mode == CaptureMode.COUNT -> liveCount?.let { "$it objects" }
+                        ?: "Counting objects…"
                     borderDetected -> "Document detected"
                     autoCapture -> "Auto capture is on"
                     else -> "Align document within frame"
@@ -576,9 +621,11 @@ fun CameraScreen(
                 .padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Mode strip (CamScanner-style): Single / Batch — more modes in later phases.
+            // Mode strip (CamScanner-style); scrolls on narrow screens.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.Center
             ) {
                 CaptureMode.entries.forEachIndexed { index, entry ->
@@ -743,6 +790,7 @@ fun CameraScreen(
                 text = when {
                     mode == CaptureMode.QR -> "Scanning for codes…"
                     mode == CaptureMode.RECEIPT -> "Receipt: total and date will be read"
+                    mode == CaptureMode.COUNT -> "Count: point at the objects"
                     mode == CaptureMode.BATCH && capturedFiles.isNotEmpty() ->
                         "Tap Done to process ${capturedFiles.size} pages"
                     mode == CaptureMode.BATCH -> "Batch: capture each page"
@@ -810,6 +858,37 @@ fun CameraScreen(
                 dismissButton = {
                     TextButton(onClick = { qrResult = null; qrPaused = false }) {
                         Text("Close")
+                    }
+                }
+            )
+        }
+
+        // Count result — use the photo or retake it.
+        countResult?.let { (count, file) ->
+            AlertDialog(
+                onDismissRequest = { countResult = null },
+                title = { Text("Counted $count objects") },
+                text = {
+                    Text(
+                        if (count == 1) "1 separate object was found in this photo."
+                        else "$count separate objects were found in this photo."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        countResult = null
+                        onCaptured(listOf(file.absolutePath))
+                    }) {
+                        Text("Use photo")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        countResult = null
+                        capturedFiles.remove(file)
+                        file.delete()
+                    }) {
+                        Text("Retake")
                     }
                 }
             )
