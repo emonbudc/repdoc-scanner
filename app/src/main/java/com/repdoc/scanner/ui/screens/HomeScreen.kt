@@ -1,5 +1,6 @@
 package com.repdoc.scanner.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,9 +33,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.LocalOffer
@@ -112,6 +115,7 @@ fun HomeScreen(
     onImportImage: () -> Unit,
     onImportPdf: () -> Unit,
     onDelete: (String) -> Unit,
+    onExportPdfs: (List<String>) -> Unit,
     onRename: (String, String) -> Unit,
     onCreateFolder: (String) -> Unit,
     onRenameFolder: (String, String) -> Unit,
@@ -119,6 +123,8 @@ fun HomeScreen(
     onMoveDocument: (String, String?) -> Unit,
     onSearch: (String, String?, String?) -> List<SearchHit>,
     onIdCard: () -> Unit,
+    onQr: () -> Unit,
+    onReceiptScan: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
     autoSave: Boolean,
     onAutoSaveChange: (Boolean) -> Unit,
@@ -138,7 +144,9 @@ fun HomeScreen(
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renameDoc by remember { mutableStateOf<Document?>(null) }
     var deleteDoc by remember { mutableStateOf<Document?>(null) }
-    var moveDoc by remember { mutableStateOf<Document?>(null) }
+    var moveDocs by remember { mutableStateOf<List<Document>?>(null) }
+    var selectedDocIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var deleteSelectedOpen by remember { mutableStateOf(false) }
     var selectedFolderId by remember { mutableStateOf<String?>(null) }
     var folderDialog by remember { mutableStateOf(false) }
     var renameFolder by remember { mutableStateOf<Folder?>(null) }
@@ -184,21 +192,41 @@ fun HomeScreen(
         documents.flatMap { it.tags }.distinct().sorted()
     }
 
+    BackHandler(enabled = selectedDocIds.isNotEmpty()) {
+        selectedDocIds = emptySet()
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            HomeHeader(
-                title = selectedFolder?.name ?: selectedTab.label,
-                query = query,
-                showSearch = selectedTab == HomeTab.HOME || selectedTab == HomeTab.FILES,
-                brandHeader = selectedTab != HomeTab.ME,
-                onQueryChange = { query = it },
-                onImportImage = onImportImage,
-                onImportPdf = onImportPdf,
-                onNewFolder = { folderDialog = true },
-                showFolderAction = selectedTab == HomeTab.HOME || selectedTab == HomeTab.FILES,
-                onBackFolder = selectedFolder?.let { { selectedFolderId = null } }
-            )
+            Column {
+                HomeHeader(
+                    title = selectedFolder?.name ?: selectedTab.label,
+                    query = query,
+                    showSearch = selectedTab == HomeTab.HOME || selectedTab == HomeTab.FILES,
+                    brandHeader = selectedTab != HomeTab.ME,
+                    onQueryChange = { query = it },
+                    onImportImage = onImportImage,
+                    onImportPdf = onImportPdf,
+                    onNewFolder = { folderDialog = true },
+                    showFolderAction = selectedTab == HomeTab.HOME || selectedTab == HomeTab.FILES,
+                    onBackFolder = selectedFolder?.let { { selectedFolderId = null } }
+                )
+                if (selectedDocIds.isNotEmpty()) {
+                    SelectionBar(
+                        count = selectedDocIds.size,
+                        onExport = {
+                            onExportPdfs(selectedDocIds.toList())
+                            selectedDocIds = emptySet()
+                        },
+                        onMove = {
+                            moveDocs = documents.filter { it.id in selectedDocIds }
+                        },
+                        onDelete = { deleteSelectedOpen = true },
+                        onClear = { selectedDocIds = emptySet() }
+                    )
+                }
+            }
         },
         bottomBar = {
             HomeBottomBar(
@@ -221,6 +249,9 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                     onScan = onScan,
                     onImport = onImportImage,
+                    onQr = onQr,
+                    onStitch = onImportImage,
+                    onReceipt = onReceiptScan,
                     onFiles = { selectedTabName = HomeTab.FILES.name }
                 )
                 selectedTab == HomeTab.ME -> MeContent(
@@ -340,15 +371,25 @@ fun HomeScreen(
                         items(filtered, key = { it.id }) { doc ->
                             DocumentRow(
                                 document = doc,
+                                selected = doc.id in selectedDocIds,
                                 menuOpen = menuFor == doc.id,
                                 onOpen = {
-                                    if (doc.isLocked &&
+                                    if (selectedDocIds.isNotEmpty()) {
+                                        selectedDocIds = if (doc.id in selectedDocIds) {
+                                            selectedDocIds - doc.id
+                                        } else {
+                                            selectedDocIds + doc.id
+                                        }
+                                    } else if (doc.isLocked &&
                                         !unlockedDocumentIds.contains(doc.id)
                                     ) {
                                         unlockDoc = doc
                                     } else {
                                         onOpen(doc.id)
                                     }
+                                },
+                                onLongClick = {
+                                    selectedDocIds = selectedDocIds + doc.id
                                 },
                                 onMenu = { menuFor = doc.id },
                                 onDismissMenu = { menuFor = null },
@@ -362,7 +403,7 @@ fun HomeScreen(
                                 },
                                 onMove = {
                                     menuFor = null
-                                    moveDoc = doc
+                                    moveDocs = listOf(doc)
                                 }
                             )
                         }
@@ -528,6 +569,27 @@ fun HomeScreen(
         )
     }
 
+    if (deleteSelectedOpen) {
+        val count = selectedDocIds.size
+        AlertDialog(
+            onDismissRequest = { deleteSelectedOpen = false },
+            title = { Text("Delete $count documents?") },
+            text = { Text("This removes the selected documents and their pages from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        selectedDocIds.forEach { onDelete(it) }
+                        selectedDocIds = emptySet()
+                        deleteSelectedOpen = false
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteSelectedOpen = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     deleteDoc?.let { doc ->
         AlertDialog(
             onDismissRequest = { deleteDoc = null },
@@ -547,10 +609,10 @@ fun HomeScreen(
         )
     }
 
-    moveDoc?.let { doc ->
+    moveDocs?.let { docs ->
         AlertDialog(
-            onDismissRequest = { moveDoc = null },
-            title = { Text("Move to folder") },
+            onDismissRequest = { moveDocs = null },
+            title = { Text(if (docs.size == 1) "Move to folder" else "Move ${docs.size} documents") },
             text = {
                 Column(
                     modifier = Modifier
@@ -559,8 +621,9 @@ fun HomeScreen(
                 ) {
                     TextButton(
                         onClick = {
-                            onMoveDocument(doc.id, null)
-                            moveDoc = null
+                            docs.forEach { onMoveDocument(it.id, null) }
+                            moveDocs = null
+                            selectedDocIds = emptySet()
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -569,8 +632,9 @@ fun HomeScreen(
                     folders.forEach { folder ->
                         TextButton(
                             onClick = {
-                                onMoveDocument(doc.id, folder.id)
-                                moveDoc = null
+                                docs.forEach { onMoveDocument(it.id, folder.id) }
+                                moveDocs = null
+                                selectedDocIds = emptySet()
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -580,7 +644,7 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { moveDoc = null }) { Text("Cancel") }
+                TextButton(onClick = { moveDocs = null }) { Text("Cancel") }
             }
         )
     }
@@ -1106,6 +1170,9 @@ private fun ToolsContent(
     modifier: Modifier,
     onScan: () -> Unit,
     onImport: () -> Unit,
+    onQr: () -> Unit,
+    onStitch: () -> Unit,
+    onReceipt: () -> Unit,
     onFiles: () -> Unit
 ) {
     Column(
@@ -1143,6 +1210,32 @@ private fun ToolsContent(
                 onClick = onFiles,
                 modifier = Modifier.weight(1f)
             )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolCard(
+                title = "QR Scan",
+                subtitle = "Read QR and barcodes",
+                icon = R.drawable.ic_qr_scan,
+                onClick = onQr,
+                modifier = Modifier.weight(1f)
+            )
+            ToolCard(
+                title = "Stitch",
+                subtitle = "Join long photos into one",
+                icon = R.drawable.ic_stitch,
+                onClick = onStitch,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolCard(
+                title = "Receipt",
+                subtitle = "Scan a receipt, read its total",
+                icon = R.drawable.ic_receipt,
+                onClick = onReceipt,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
@@ -1514,11 +1607,50 @@ private fun EmptyHome(modifier: Modifier) {
     }
 }
 
+/** Toolbar shown while documents are multi-selected on Home. */
 @Composable
+private fun SelectionBar(
+    count: Int,
+    onExport: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+    onClear: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClear) {
+                Icon(Icons.Outlined.Close, contentDescription = "Clear selection")
+            }
+            Text(
+                text = "$count selected",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onExport) { Text("PDF") }
+            TextButton(onClick = onMove) { Text("Move") }
+            TextButton(onClick = onDelete) { Text("Delete") }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun DocumentRow(
     document: Document,
+    selected: Boolean,
     menuOpen: Boolean,
     onOpen: () -> Unit,
+    onLongClick: () -> Unit,
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onRename: () -> Unit,
@@ -1530,9 +1662,16 @@ private fun DocumentRow(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-            .clickable(onClick = onOpen)
+            .background(
+                if (selected) Brand.copy(alpha = 0.12f)
+                else MaterialTheme.colorScheme.surface
+            )
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) Brand else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(18.dp)
+            )
+            .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1572,6 +1711,23 @@ private fun DocumentRow(
                         contentDescription = "Locked",
                         tint = Color.White,
                         modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .padding(2.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = "Selected",
+                        tint = Brand,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

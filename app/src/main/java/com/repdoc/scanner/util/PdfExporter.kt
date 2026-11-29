@@ -22,8 +22,15 @@ object PdfExporter {
         val pdf = PdfDocument()
         try {
             document.pages.forEachIndexed { index, page ->
-                val bitmap = decodePage(page.imagePath) ?: return@forEachIndexed
+                var bitmap = decodePage(page.imagePath) ?: return@forEachIndexed
                 try {
+                    if (!page.annotationsJson.isNullOrBlank()) {
+                        val flat = Annotations.flatten(bitmap, page.annotationsJson)
+                        if (flat !== bitmap) {
+                            bitmap.recycle()
+                            bitmap = flat
+                        }
+                    }
                     val pageWidth = if (bitmap.width >= bitmap.height) LANDSCAPE_WIDTH else PORTRAIT_WIDTH
                     val pageHeight = (pageWidth.toFloat() * bitmap.height / bitmap.width)
                         .toInt()

@@ -54,17 +54,26 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.repdoc.scanner.util.ReceiptParser
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.repdoc.scanner.AppViewModel
+import com.repdoc.scanner.util.DocxExporter
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.OcrLanguage
+import com.repdoc.scanner.util.XlsxExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private val Brand = Color(0xFF00B796)
 
@@ -314,6 +323,14 @@ fun OcrScreen(
                     }
                 }
             }
+            // Receipt summary card (only when the text parses as a receipt).
+            val receipt = remember(text) {
+                if (text.isNotBlank()) ReceiptParser.parse(text) else null
+            }
+            if (receipt != null) {
+                Spacer(Modifier.height(16.dp))
+                ReceiptCard(receipt = receipt, modifier = Modifier.padding(horizontal = 20.dp))
+            }
             // Batch OCR + TXT export for the whole document.
             Spacer(Modifier.height(20.dp))
             Column(
@@ -395,8 +412,166 @@ fun OcrScreen(
                         Text("Export TXT")
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                // Word / Excel export for this page's OCR text.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val safeName = (document?.name ?: "Document")
+                                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                                    .ifBlank { "Document" }
+                                val temp = withContext(Dispatchers.IO) {
+                                    File(context.cacheDir, "page_${System.currentTimeMillis()}.docx")
+                                        .also { DocxExporter.exportText(text, it) }
+                                }
+                                val uri = withContext(Dispatchers.IO) {
+                                    ExportUtils.saveToDownloads(
+                                        context,
+                                        temp,
+                                        "$safeName.docx",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                    )
+                                }
+                                temp.delete()
+                                Toast.makeText(
+                                    context,
+                                    if (uri != null) "Saved $safeName.docx to Downloads"
+                                    else "Could not save Word file",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        enabled = text.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Export Word")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val safeName = (document?.name ?: "Document")
+                                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                                    .ifBlank { "Document" }
+                                val temp = withContext(Dispatchers.IO) {
+                                    File(context.cacheDir, "page_${System.currentTimeMillis()}.xlsx")
+                                        .also { XlsxExporter.export(text, it) }
+                                }
+                                val uri = withContext(Dispatchers.IO) {
+                                    ExportUtils.saveToDownloads(
+                                        context,
+                                        temp,
+                                        "$safeName.xlsx",
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    )
+                                }
+                                temp.delete()
+                                Toast.makeText(
+                                    context,
+                                    if (uri != null) "Saved $safeName.xlsx to Downloads"
+                                    else "Could not save Excel file",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        enabled = text.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Export Excel")
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+/** Parsed receipt summary: vendor, date, items and total. */
+@Composable
+private fun ReceiptCard(
+    receipt: ReceiptParser.ReceiptData,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            .padding(16.dp)
+    ) {
+        Text(
+            "Receipt",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(8.dp))
+        receipt.vendor?.let {
+            ReceiptRow(label = "Vendor", value = it)
+        }
+        receipt.date?.let {
+            ReceiptRow(label = "Date", value = it)
+        }
+        for (item in receipt.items) {
+            ReceiptRow(
+                label = item.name,
+                value = formatAmount(item.amount, receipt.currency)
+            )
+        }
+        if (receipt.items.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Total",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                formatAmount(receipt.total ?: 0.0, receipt.currency),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = Brand
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReceiptRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            label,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            value,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+private fun formatAmount(amount: Double, currency: String?): String {
+    val text = if (amount == amount.toLong().toDouble()) {
+        "%,d".format(amount.toLong())
+    } else {
+        "%,.2f".format(amount)
+    }
+    return if (currency.isNullOrBlank()) text else "$currency $text"
 }

@@ -20,7 +20,12 @@ enum class OcrLanguage(
 ) {
     BANGLA_ENGLISH("ben+eng", "Bangla + English", "BN+EN"),
     BANGLA("ben", "Bangla", "BN"),
-    ENGLISH("eng", "English", "EN")
+    ENGLISH("eng", "English", "EN"),
+    HINDI("hin", "Hindi", "HI"),
+    HINDI_ENGLISH("hin+eng", "Hindi + English", "HI+EN"),
+    ARABIC("ara", "Arabic", "AR"),
+    URDU("urd", "Urdu", "UR"),
+    NEPALI("nep", "Nepali", "NE")
 }
 
 object OcrEngine {
@@ -83,7 +88,14 @@ object OcrEngine {
     private fun ensureTrainedData(context: Context): File {
         val root = File(context.filesDir, "tesseract")
         val tessdata = File(root, "tessdata").apply { mkdirs() }
-        listOf("ben.traineddata", "eng.traineddata").forEach { name ->
+        listOf(
+            "ben.traineddata",
+            "eng.traineddata",
+            "hin.traineddata",
+            "ara.traineddata",
+            "urd.traineddata",
+            "nep.traineddata"
+        ).forEach { name ->
             val target = File(tessdata, name)
             if (!target.isFile || target.length() == 0L) {
                 context.assets.open("tessdata/$name").use { input ->

@@ -44,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -94,7 +95,8 @@ private data class GalleryAlbum(
 @Composable
 fun GalleryScreen(
     onBack: () -> Unit,
-    onImport: (List<Uri>) -> Unit
+    onImport: (List<Uri>) -> Unit,
+    onStitch: (List<Uri>) -> Unit
 ) {
     val context = LocalContext.current
     val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -210,6 +212,18 @@ fun GalleryScreen(
                         if (selectedIds.isNotEmpty()) {
                             TextButton(onClick = { selectedIds = emptyList() }) {
                                 Text("Clear", color = Muted)
+                            }
+                        }
+                        if (selectedIds.size >= 2) {
+                            OutlinedButton(
+                                onClick = {
+                                    val uris = visibleImages
+                                        .filter { it.id in selectedIds }
+                                        .map { it.uri }
+                                    if (uris.isNotEmpty()) onStitch(uris)
+                                }
+                            ) {
+                                Text("Stitch")
                             }
                         }
                         Button(

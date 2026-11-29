@@ -275,6 +275,27 @@ class DocumentRepository(context: Context) {
             }
         }
 
+    /** Replaces a page's doodle/text annotations (null clears them). */
+    suspend fun updatePageAnnotations(
+        documentId: String,
+        pageId: String,
+        annotationsJson: String?
+    ): Document? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val dir = File(root, documentId)
+            val current = readDocument(dir) ?: return@withLock null
+            val updated = current.copy(
+                pages = current.pages.map { page ->
+                    if (page.id == pageId) page.copy(annotationsJson = annotationsJson) else page
+                },
+                updatedAt = System.currentTimeMillis()
+            )
+            writeDocument(dir, updated)
+            reloadLocked()
+            updated
+        }
+    }
+
     suspend fun renameDocument(documentId: String, name: String): Document? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -456,7 +477,8 @@ class DocumentRepository(context: Context) {
                                 originalImagePath = p.optString("original")
                                     .takeIf { it.isNotBlank() }
                                     ?.let { File(dir, it).absolutePath },
-                                filterName = p.optString("filter").takeIf { it.isNotBlank() }
+                                filterName = p.optString("filter").takeIf { it.isNotBlank() },
+                                annotationsJson = p.optString("annotations").takeIf { it.isNotBlank() }
                             )
                         )
                     }
@@ -495,6 +517,7 @@ class DocumentRepository(context: Context) {
                     .put("ocr", page.ocrText ?: "")
                     .put("original", page.originalImagePath?.let { File(it).name } ?: "")
                     .put("filter", page.filterName ?: "")
+                    .put("annotations", page.annotationsJson ?: "")
             )
         }
         val json = JSONObject()

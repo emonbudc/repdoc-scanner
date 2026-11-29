@@ -26,8 +26,8 @@ android {
         applicationId = "com.repdoc.scanner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.2"
+        versionCode = 5
+        versionName = "1.0.3"
 
         buildConfigField("String", "NATIVE_LICENSE_KEY", "\"$nativeLicenseKey\"")
         buildConfigField("String", "UPDATE_REPO", "\"emonbudc/repdoc-scanner\"")
@@ -115,5 +115,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

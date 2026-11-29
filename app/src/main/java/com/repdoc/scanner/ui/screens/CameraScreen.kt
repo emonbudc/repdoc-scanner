@@ -2,9 +2,11 @@ package com.repdoc.scanner.ui.screens
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.LocationManager
+import android.net.Uri
 import android.view.Surface
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +22,8 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,7 +87,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.repdoc.scanner.util.AutoCrop
+import com.repdoc.scanner.util.BarcodeScanner
 import com.repdoc.scanner.util.ImageProcessor
+import com.repdoc.scanner.util.ObjectCounter
+import com.repdoc.scanner.util.QrHistory
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,7 +107,10 @@ private val Brand = Color(0xFF00B796)
 /** Capture mode strip (CamScanner-style). More modes arrive in later phases. */
 enum class CaptureMode(val label: String) {
     SINGLE("Single"),
-    BATCH("Batch")
+    BATCH("Batch"),
+    QR("QR"),
+    RECEIPT("Receipt"),
+    COUNT("Count")
 }
 
 @Composable
@@ -156,6 +167,14 @@ fun CameraScreen(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val lastAutoCaptureAt = remember { AtomicLong(0L) }
     val lastDetectionAt = remember { AtomicLong(0L) }
+    val lastQrAt = remember { AtomicLong(0L) }
+    var qrResult by remember { mutableStateOf<BarcodeScanner.Result?>(null) }
+    var qrPaused by remember { mutableStateOf(false) }
+    val qrPausedState = rememberUpdatedState(qrPaused)
+    var liveCount by remember { mutableStateOf<Int?>(null) }
+    var countResult by remember { mutableStateOf<Pair<Int, File>?>(null) }
+    val lastCountAt = remember { AtomicLong(0L) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -262,6 +281,32 @@ fun CameraScreen(
         }
     }
 
+    /** Shared post-save step: batch accumulates, QR needs no file, Count
+     *  shows its result dialog first, everything else goes straight on. */
+    fun afterSaved(file: File) {
+        capturedFiles.add(file)
+        when (modeState.value) {
+            CaptureMode.BATCH, CaptureMode.QR -> Unit
+            CaptureMode.COUNT -> {
+                scope.launch {
+                    val counted = withContext(Dispatchers.IO) {
+                        ImageProcessor.decodeFile(file.absolutePath, 1200)?.let { bmp ->
+                            val result = ObjectCounter.count(bmp)
+                            bmp.recycle()
+                            result.count
+                        }
+                    }
+                    if (counted != null) {
+                        countResult = counted to file
+                    } else {
+                        onCapturedState.value(listOf(file.absolutePath))
+                    }
+                }
+            }
+            else -> onCapturedState.value(listOf(file.absolutePath))
+        }
+    }
+
     fun capture() {
         val capture = imageCapture ?: return
         if (capturingState.value) return
@@ -277,17 +322,9 @@ fun CameraScreen(
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     capturing = false
                     if (markCamState.value) {
-                        applyMarkCam(file) {
-                            capturedFiles.add(file)
-                            if (modeState.value == CaptureMode.SINGLE) {
-                                onCapturedState.value(listOf(file.absolutePath))
-                            }
-                        }
+                        applyMarkCam(file) { afterSaved(file) }
                     } else {
-                        capturedFiles.add(file)
-                        if (modeState.value == CaptureMode.SINGLE) {
-                            onCapturedState.value(listOf(file.absolutePath))
-                        }
+                        afterSaved(file)
                     }
                 }
 
@@ -320,6 +357,57 @@ fun CameraScreen(
                     .also { analyzer ->
                         analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
                             try {
+                                // QR mode: decode frames (throttled) — no shutter needed.
+                                if (modeState.value == CaptureMode.QR) {
+                                    val now = System.currentTimeMillis()
+                                    if (!qrPausedState.value && now - lastQrAt.get() >= 250) {
+                                        lastQrAt.set(now)
+                                        val buffer = imageProxy.planes[0].buffer
+                                        val bitmap = android.graphics.Bitmap.createBitmap(
+                                            imageProxy.width,
+                                            imageProxy.height,
+                                            android.graphics.Bitmap.Config.ARGB_8888
+                                        )
+                                        bitmap.copyPixelsFromBuffer(buffer)
+                                        val scaled = ImageProcessor.scaled(bitmap, 1000)
+                                        val found = BarcodeScanner.decode(scaled)
+                                        if (scaled !== bitmap) scaled.recycle()
+                                        bitmap.recycle()
+                                        if (found != null) {
+                                            ContextCompat.getMainExecutor(context).execute {
+                                                QrHistory.save(context, found)
+                                                qrResult = found
+                                                qrPaused = true
+                                                haptic.performHapticFeedback(
+                                                    HapticFeedbackType.LongPress
+                                                )
+                                            }
+                                        }
+                                    }
+                                    return@setAnalyzer
+                                }
+                                // Count mode: live object count (throttled).
+                                if (modeState.value == CaptureMode.COUNT) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastCountAt.get() >= 500) {
+                                        lastCountAt.set(now)
+                                        val buffer = imageProxy.planes[0].buffer
+                                        val bitmap = android.graphics.Bitmap.createBitmap(
+                                            imageProxy.width,
+                                            imageProxy.height,
+                                            android.graphics.Bitmap.Config.ARGB_8888
+                                        )
+                                        bitmap.copyPixelsFromBuffer(buffer)
+                                        val scaled = ImageProcessor.scaled(bitmap, 800)
+                                        val result = ObjectCounter.count(scaled)
+                                        if (scaled !== bitmap) scaled.recycle()
+                                        bitmap.recycle()
+                                        ContextCompat.getMainExecutor(context).execute {
+                                            liveCount = result.count
+                                        }
+                                    }
+                                    return@setAnalyzer
+                                }
                                 if (!autoCaptureState.value) return@setAnalyzer
                                 val now = System.currentTimeMillis()
                                 if (now - lastAutoCaptureAt.get() < 2200 || capturingState.value) {
@@ -408,6 +496,10 @@ fun CameraScreen(
             }
             Text(
                 text = when {
+                    mode == CaptureMode.QR -> "Point at a QR or barcode"
+                    mode == CaptureMode.RECEIPT -> "Point at a receipt"
+                    mode == CaptureMode.COUNT -> liveCount?.let { "$it objects" }
+                        ?: "Counting objects…"
                     borderDetected -> "Document detected"
                     autoCapture -> "Auto capture is on"
                     else -> "Align document within frame"
@@ -529,9 +621,11 @@ fun CameraScreen(
                 .padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Mode strip (CamScanner-style): Single / Batch — more modes in later phases.
+            // Mode strip (CamScanner-style); scrolls on narrow screens.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.Center
             ) {
                 CaptureMode.entries.forEachIndexed { index, entry ->
@@ -659,36 +753,44 @@ fun CameraScreen(
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(78.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.18f))
-                        .clickable(enabled = hasPermission && !capturing) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            capture()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
+                if (mode != CaptureMode.QR) {
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(78.dp)
                             .clip(CircleShape)
-                            .background(if (capturing) Brand else Color.White)
-                    )
-                    if (capturing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(32.dp),
-                            color = Brand,
-                            strokeWidth = 3.dp
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .clickable(enabled = hasPermission && !capturing) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                capture()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(if (capturing) Brand else Color.White)
                         )
+                        if (capturing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(32.dp),
+                                color = Brand,
+                                strokeWidth = 3.dp
+                            )
+                        }
                     }
+                } else {
+                    // QR mode needs no shutter — codes are read live from the frame.
+                    Spacer(Modifier.size(78.dp))
                 }
                 Spacer(Modifier.weight(1f))
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = when {
+                    mode == CaptureMode.QR -> "Scanning for codes…"
+                    mode == CaptureMode.RECEIPT -> "Receipt: total and date will be read"
+                    mode == CaptureMode.COUNT -> "Count: point at the objects"
                     mode == CaptureMode.BATCH && capturedFiles.isNotEmpty() ->
                         "Tap Done to process ${capturedFiles.size} pages"
                     mode == CaptureMode.BATCH -> "Batch: capture each page"
@@ -700,6 +802,95 @@ fun CameraScreen(
                     .clip(RoundedCornerShape(50))
                     .background(Color.Black.copy(alpha = 0.38f))
                     .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+
+        // QR scan result — scanning pauses until the dialog is dismissed.
+        qrResult?.let { result ->
+            AlertDialog(
+                onDismissRequest = { qrResult = null; qrPaused = false },
+                title = { Text(result.format) },
+                text = { Text(result.text) },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (BarcodeScanner.isUrl(result.text)) {
+                            TextButton(onClick = {
+                                val url = result.text.trim().let {
+                                    if (it.startsWith("http", ignoreCase = true)) it
+                                    else "https://$it"
+                                }
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    )
+                                }
+                                qrResult = null
+                                qrPaused = false
+                            }) {
+                                Text("Open")
+                            }
+                        }
+                        if (BarcodeScanner.isPhone(result.text)) {
+                            TextButton(onClick = {
+                                val number = result.text.trim().removePrefix("tel:")
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number"))
+                                    )
+                                }
+                                qrResult = null
+                                qrPaused = false
+                            }) {
+                                Text("Call")
+                            }
+                        }
+                        TextButton(onClick = {
+                            clipboard.setText(
+                                androidx.compose.ui.text.AnnotatedString(result.text)
+                            )
+                            qrResult = null
+                            qrPaused = false
+                        }) {
+                            Text("Copy")
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { qrResult = null; qrPaused = false }) {
+                        Text("Close")
+                    }
+                }
+            )
+        }
+
+        // Count result — use the photo or retake it.
+        countResult?.let { (count, file) ->
+            AlertDialog(
+                onDismissRequest = { countResult = null },
+                title = { Text("Counted $count objects") },
+                text = {
+                    Text(
+                        if (count == 1) "1 separate object was found in this photo."
+                        else "$count separate objects were found in this photo."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        countResult = null
+                        onCaptured(listOf(file.absolutePath))
+                    }) {
+                        Text("Use photo")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        countResult = null
+                        capturedFiles.remove(file)
+                        file.delete()
+                    }) {
+                        Text("Retake")
+                    }
+                }
             )
         }
     }

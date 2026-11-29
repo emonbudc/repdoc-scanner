@@ -83,11 +83,15 @@ import coil.compose.AsyncImage
 import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.R
 import com.repdoc.scanner.data.Page
+import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.PdfExporter
+import com.repdoc.scanner.util.PdfSigner
+import com.repdoc.scanner.util.PrintHelper
+import com.repdoc.scanner.util.SignatureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -120,12 +124,16 @@ fun DocumentScreen(
     var exporting by remember { mutableStateOf(false) }
     var exportingImages by remember { mutableStateOf(false) }
     var selectedPage by remember(documentId) { mutableStateOf<Page?>(null) }
+    var multiSelected by remember(documentId) { mutableStateOf<Set<String>>(emptySet()) }
+    var filterMenuOpen by remember { mutableStateOf(false) }
+    var deleteMultiOpen by remember { mutableStateOf(false) }
     var deletePageTarget by remember { mutableStateOf<Page?>(null) }
     var tagDialog by remember { mutableStateOf(false) }
     var setPin by remember { mutableStateOf(false) }
     var removeLock by remember { mutableStateOf(false) }
     var watermarkPage by remember { mutableStateOf<Page?>(null) }
     var watermarkAll by remember { mutableStateOf(false) }
+    var signing by remember { mutableStateOf(false) }
     val allTags = remember(documents) {
         documents.flatMap { it.tags }.distinct().sorted()
     }
@@ -134,6 +142,52 @@ fun DocumentScreen(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Document not found")
         }
+        return
+    }
+
+    if (signing) {
+        SignatureScreen(
+            onBack = { signing = false },
+            onSaved = { bitmap ->
+                signing = false
+                scope.launch {
+                    val sigFile = withContext(Dispatchers.IO) {
+                        SignatureStore.save(context, bitmap)
+                    }
+                    if (sigFile == null) {
+                        Toast.makeText(context, "Could not save signature", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val pdf = withContext(Dispatchers.IO) {
+                        PdfExporter.export(context, document)
+                    }
+                    if (pdf == null) {
+                        Toast.makeText(context, "Could not create PDF", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val signed = File(
+                        context.cacheDir,
+                        "${document.name.replace(Regex("[^A-Za-z0-9._ -]"), "_")}_signed.pdf"
+                    )
+                    val ok = withContext(Dispatchers.IO) {
+                        PdfSigner.stampSignature(pdf, sigFile, signed)
+                    }
+                    if (ok) {
+                        val saved = withContext(Dispatchers.IO) {
+                            ExportUtils.saveToDownloads(context, signed, signed.name, "application/pdf")
+                        }
+                        Toast.makeText(
+                            context,
+                            if (saved != null) "Signed PDF saved to Downloads"
+                            else "Could not save signed PDF",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(context, "Could not sign PDF", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
         return
     }
 
@@ -164,11 +218,13 @@ fun DocumentScreen(
         }
     }
 
-    fun exportImages() {
+    fun exportImages(seal: Boolean = false) {
         if (exportingImages) return
         exportingImages = true
         scope.launch {
-            val files = withContext(Dispatchers.IO) { ImageExporter.export(context, document) }
+            val files = withContext(Dispatchers.IO) {
+                ImageExporter.export(context, document, seal)
+            }
             exportingImages = false
             if (files.isEmpty()) {
                 Toast.makeText(context, "Could not export images", Toast.LENGTH_SHORT).show()
@@ -186,14 +242,26 @@ fun DocumentScreen(
                     )
                     if (saved != null) {
                         savedCount++
-                        saved
-                    } else {
-                        FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file
-                        )
                     }
+                    if (seal) {
+                        val sealFile = File(
+                            file.parentFile,
+                            ExportUtils.sealFileName(file.name)
+                        )
+                        if (sealFile.isFile) {
+                            ExportUtils.saveToDownloads(
+                                context,
+                                sealFile,
+                                "${safeName}_page_${index + 1}.jpg.auth.txt",
+                                "text/plain"
+                            )
+                        }
+                    }
+                    saved ?: FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
                 }
             }
             val uris = ArrayList(savedUris)
@@ -210,6 +278,17 @@ fun DocumentScreen(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, "Share images"))
+        }
+    }
+
+    fun printDocument() {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { PdfExporter.export(context, document) }
+            if (file == null) {
+                Toast.makeText(context, "Could not create PDF", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            PrintHelper.printPdf(context, file, document.name)
         }
     }
 
@@ -236,13 +315,23 @@ fun DocumentScreen(
             TopAppBar(
                 title = {
                     Text(
-                        if (selectedPage != null) "1 selected" else document.name,
+                        when {
+                            multiSelected.isNotEmpty() -> "${multiSelected.size} selected"
+                            selectedPage != null -> "1 selected"
+                            else -> document.name
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = { if (selectedPage != null) selectedPage = null else onBack() }) {
+                    IconButton(onClick = {
+                        when {
+                            multiSelected.isNotEmpty() -> multiSelected = emptySet()
+                            selectedPage != null -> selectedPage = null
+                            else -> onBack()
+                        }
+                    }) {
                         Icon(
                             Icons.Outlined.ArrowBack,
                             contentDescription = "Back"
@@ -250,7 +339,7 @@ fun DocumentScreen(
                     }
                 },
                 actions = {
-                    if (selectedPage == null) {
+                    if (selectedPage == null && multiSelected.isEmpty()) {
                         IconButton(onClick = onImportPage) {
                             Icon(Icons.Outlined.PhotoLibrary, contentDescription = "Import page")
                         }
@@ -273,6 +362,27 @@ fun DocumentScreen(
                                     onClick = {
                                         menuOpen = false
                                         onImportPdf()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Print") },
+                                    onClick = {
+                                        menuOpen = false
+                                        printDocument()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sign PDF") },
+                                    onClick = {
+                                        menuOpen = false
+                                        signing = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export JPGs (sealed)") },
+                                    onClick = {
+                                        menuOpen = false
+                                        exportImages(seal = true)
                                     }
                                 )
                                 DropdownMenuItem(
@@ -335,7 +445,58 @@ fun DocumentScreen(
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
                 val page = selectedPage
-                if (page != null) {
+                if (multiSelected.isNotEmpty()) {
+                    val ids = multiSelected.toList()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.rotatePages(document.id, ids)
+                                multiSelected = emptySet()
+                            },
+                            enabled = !viewModel.busy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Rotate")
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { filterMenuOpen = true },
+                                enabled = !viewModel.busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Filter")
+                            }
+                            DropdownMenu(
+                                expanded = filterMenuOpen,
+                                onDismissRequest = { filterMenuOpen = false }
+                            ) {
+                                DocumentFilter.entries.forEach { filter ->
+                                    DropdownMenuItem(
+                                        text = { Text(filter.displayName) },
+                                        onClick = {
+                                            filterMenuOpen = false
+                                            viewModel.applyFilterToPages(document.id, ids, filter)
+                                            multiSelected = emptySet()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { deleteMultiOpen = true },
+                            enabled = !viewModel.busy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Delete")
+                        }
+                    }
+                } else if (page != null) {
                     val index = document.pages.indexOfFirst { it.id == page.id }
                     Row(
                         modifier = Modifier
@@ -437,12 +598,22 @@ fun DocumentScreen(
                         PageTile(
                             index = index,
                             page = page,
-                            selected = selectedPage?.id == page.id,
+                            selected = selectedPage?.id == page.id ||
+                                page.id in multiSelected,
                             onClick = {
-                                if (selectedPage != null) selectedPage = page
+                                if (multiSelected.isNotEmpty()) {
+                                    multiSelected = if (page.id in multiSelected) {
+                                        multiSelected - page.id
+                                    } else {
+                                        multiSelected + page.id
+                                    }
+                                } else if (selectedPage != null) selectedPage = page
                                 else onOpenPage(page.id)
                             },
-                            onLongClick = { selectedPage = page },
+                            onLongClick = {
+                                selectedPage = null
+                                multiSelected = multiSelected + page.id
+                            },
                             onEdit = { onEditPage(page.id) }
                         )
                     }
@@ -463,6 +634,10 @@ fun DocumentScreen(
                                 ocrBusy -> "Recognizing text…"
                                 exportingImages -> "Exporting images…"
                                 exporting -> "Creating PDF…"
+                                viewModel.batchEditProgress != null -> {
+                                    val (done, total) = viewModel.batchEditProgress!!
+                                    "Editing page $done of $total…"
+                                }
                                 else -> "Working…"
                             }
                         )
@@ -696,6 +871,27 @@ fun DocumentScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deletePageTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (deleteMultiOpen) {
+        val count = multiSelected.size
+        AlertDialog(
+            onDismissRequest = { deleteMultiOpen = false },
+            title = { Text("Delete $count pages?") },
+            text = { Text("This removes the selected pages from the document.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deletePages(document.id, multiSelected.toList())
+                        multiSelected = emptySet()
+                        deleteMultiOpen = false
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteMultiOpen = false }) { Text("Cancel") }
             }
         )
     }

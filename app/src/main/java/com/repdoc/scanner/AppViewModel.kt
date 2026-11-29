@@ -55,6 +55,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var busy by mutableStateOf(false)
     var batchOcrRunning by mutableStateOf(false)
     var batchOcrProgress by mutableStateOf<Pair<Int, Int>?>(null)
+    var batchEditProgress by mutableStateOf<Pair<Int, Int>?>(null)
 
     init {
         viewModelScope.launch(Dispatchers.Default) {
@@ -199,6 +200,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateOcr(id: String, pageId: String, text: String): Job =
         viewModelScope.launch { repository.updatePageOcr(id, pageId, text) }
 
+    fun updateAnnotations(id: String, pageId: String, annotationsJson: String?): Job =
+        viewModelScope.launch { repository.updatePageAnnotations(id, pageId, annotationsJson) }
+
     /**
      * Runs OCR over every page of a document, one page at a time, saving each
      * page's text as it finishes. Runs in viewModelScope, so it keeps going
@@ -259,26 +263,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             busy = true
             try {
-                val page = repository.document(documentId)?.pages?.firstOrNull { it.id == pageId }
-                if (page != null) {
-                    val basePath = page.originalImagePath?.takeIf { File(it).isFile } ?: page.imagePath
-                    val bitmap = withContext(Dispatchers.IO) {
-                        ImageProcessor.decodeFile(basePath)
-                    }
-                    if (bitmap != null) {
-                        val filtered = withContext(Dispatchers.Default) {
-                            NativeFilters.apply(bitmap, filter)
-                        }
-                        repository.replacePageImage(
-                            documentId,
-                            pageId,
-                            filtered,
-                            updateOriginal = false,
-                            filterName = filter.name,
-                            updateFilter = true
-                        )
-                    }
-                }
+                applyFilterInternal(documentId, pageId, filter)
             } finally {
                 busy = false
             }
@@ -393,35 +378,120 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             busy = true
             try {
-                val page = repository.document(documentId)?.pages?.firstOrNull { it.id == pageId }
-                if (page != null) {
-                    val bitmap = withContext(Dispatchers.IO) {
-                        ImageProcessor.decodeFile(page.imagePath)
-                    }
-                    if (bitmap != null) {
-                        val rotated = withContext(Dispatchers.Default) {
-                            ImageProcessor.rotate(bitmap, degrees)
-                        }
-                        val originalPath = page.originalImagePath?.takeIf { File(it).isFile }
-                        val rotatedOriginal = originalPath?.let { path ->
-                            withContext(Dispatchers.IO) { ImageProcessor.decodeFile(path) }
-                                ?.let { original ->
-                                    withContext(Dispatchers.Default) {
-                                        ImageProcessor.rotate(original, degrees)
-                                    }
-                                }
-                        }
-                        repository.replacePageImage(
-                            documentId,
-                            pageId,
-                            rotated,
-                            original = rotatedOriginal,
-                            updateOriginal = originalPath == null || rotatedOriginal != null
-                        )
-                    }
+                rotatePageInternal(documentId, pageId, degrees)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Rotates several pages one by one, exposing (done, total) progress. */
+    fun rotatePages(documentId: String, pageIds: List<String>, degrees: Int = 90) {
+        viewModelScope.launch {
+            busy = true
+            try {
+                batchEditProgress = 0 to pageIds.size
+                var done = 0
+                for (pageId in pageIds) {
+                    rotatePageInternal(documentId, pageId, degrees)
+                    done++
+                    batchEditProgress = done to pageIds.size
                 }
             } finally {
                 busy = false
+                batchEditProgress = null
+            }
+        }
+    }
+
+    private suspend fun rotatePageInternal(
+        documentId: String,
+        pageId: String,
+        degrees: Int
+    ) {
+        val page = repository.document(documentId)?.pages?.firstOrNull { it.id == pageId }
+        if (page != null) {
+            val bitmap = withContext(Dispatchers.IO) {
+                ImageProcessor.decodeFile(page.imagePath)
+            }
+            if (bitmap != null) {
+                val rotated = withContext(Dispatchers.Default) {
+                    ImageProcessor.rotate(bitmap, degrees)
+                }
+                val originalPath = page.originalImagePath?.takeIf { File(it).isFile }
+                val rotatedOriginal = originalPath?.let { path ->
+                    withContext(Dispatchers.IO) { ImageProcessor.decodeFile(path) }
+                        ?.let { original ->
+                            withContext(Dispatchers.Default) {
+                                ImageProcessor.rotate(original, degrees)
+                            }
+                        }
+                }
+                repository.replacePageImage(
+                    documentId,
+                    pageId,
+                    rotated,
+                    original = rotatedOriginal,
+                    updateOriginal = originalPath == null || rotatedOriginal != null
+                )
+            }
+        }
+    }
+
+    /** Applies one filter to several pages, exposing (done, total) progress. */
+    fun applyFilterToPages(
+        documentId: String,
+        pageIds: List<String>,
+        filter: DocumentFilter
+    ) {
+        viewModelScope.launch {
+            busy = true
+            try {
+                batchEditProgress = 0 to pageIds.size
+                var done = 0
+                for (pageId in pageIds) {
+                    applyFilterInternal(documentId, pageId, filter)
+                    done++
+                    batchEditProgress = done to pageIds.size
+                }
+            } finally {
+                busy = false
+                batchEditProgress = null
+            }
+        }
+    }
+
+    private suspend fun applyFilterInternal(
+        documentId: String,
+        pageId: String,
+        filter: DocumentFilter
+    ) {
+        val page = repository.document(documentId)?.pages?.firstOrNull { it.id == pageId }
+        if (page != null) {
+            val basePath = page.originalImagePath?.takeIf { File(it).isFile } ?: page.imagePath
+            val bitmap = withContext(Dispatchers.IO) {
+                ImageProcessor.decodeFile(basePath)
+            }
+            if (bitmap != null) {
+                val filtered = withContext(Dispatchers.Default) {
+                    NativeFilters.apply(bitmap, filter)
+                }
+                repository.replacePageImage(
+                    documentId,
+                    pageId,
+                    filtered,
+                    updateOriginal = false,
+                    filterName = filter.name,
+                    updateFilter = true
+                )
+            }
+        }
+    }
+
+    fun deletePages(documentId: String, pageIds: List<String>) {
+        viewModelScope.launch {
+            for (pageId in pageIds) {
+                repository.deletePage(documentId, pageId)
             }
         }
     }
