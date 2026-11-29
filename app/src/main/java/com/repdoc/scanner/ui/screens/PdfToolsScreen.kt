@@ -85,7 +85,8 @@ enum class PdfToolType(
     TO_IMAGE("PDF to images", "Save each page as JPEG", R.drawable.ic_pdf_to_image),
     MERGE("Merge PDFs", "Combine PDFs into one file", R.drawable.ic_pdf_merge),
     REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder),
-    SPLIT("Split PDF", "Extract selected pages", R.drawable.ic_pdf_split)
+    SPLIT("Split PDF", "Extract selected pages", R.drawable.ic_pdf_split),
+    COMPRESS("Compress PDF", "Make the file smaller", R.drawable.ic_pdf_compress)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,6 +106,9 @@ fun PdfToolsScreen(
     var status by remember { mutableStateOf<String?>(null) }
     var openedPicker by remember { mutableStateOf(false) }
     var selectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var quality by remember { mutableStateOf(60) }
+    var originalSize by remember { mutableStateOf(-1L) }
+    var compressedSize by remember { mutableStateOf<Long?>(null) }
 
     fun reset() {
         pages = emptyList()
@@ -113,6 +117,8 @@ fun PdfToolsScreen(
         pageCounts = emptyList()
         status = null
         selectedPages = emptySet()
+        originalSize = -1L
+        compressedSize = null
     }
 
     val singlePicker = rememberLauncherForActivityResult(
@@ -123,11 +129,13 @@ fun PdfToolsScreen(
             busy = true
             status = null
             val name = withContext(Dispatchers.IO) { PdfTools.displayName(context, uri) }
+            val size = withContext(Dispatchers.IO) { PdfTools.fileSize(context, uri) }
             val rendered = withContext(Dispatchers.IO) {
                 when (tool) {
                     PdfToolType.TO_IMAGE -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.REORDER -> PdfImporter.import(context, uri, 100, 1400)
                     PdfToolType.SPLIT -> PdfImporter.import(context, uri, 100, 2200)
+                    PdfToolType.COMPRESS -> emptyList()
                     PdfToolType.MERGE -> emptyList()
                 }
             }
@@ -135,7 +143,9 @@ fun PdfToolsScreen(
             pages = rendered
             uris = listOf(uri)
             names = listOf(name)
-            if (rendered.isEmpty()) {
+            originalSize = size
+            compressedSize = null
+            if (rendered.isEmpty() && tool != PdfToolType.COMPRESS) {
                 Toast.makeText(context, "Could not read PDF", Toast.LENGTH_SHORT).show()
             }
             busy = false
@@ -262,17 +272,48 @@ fun PdfToolsScreen(
         }
     }
 
+    fun compressPdf() {
+        scope.launch {
+            busy = true
+            val uri = uris.firstOrNull()
+            val temp = File(context.cacheDir, "compressed_${System.currentTimeMillis()}.pdf")
+            val size = withContext(Dispatchers.IO) {
+                if (uri != null) PdfTools.compress(context, uri, quality, temp) else 0L
+            }
+            if (size > 0) {
+                compressedSize = size
+                val name = "${sourceName}_compressed.pdf"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(context, temp, name, "application/pdf")
+                }
+                status = if (saved != null) {
+                    if (originalSize > 0 && size >= originalSize) {
+                        "Already small: ${formatSize(originalSize)} → ${formatSize(size)}"
+                    } else {
+                        "Compressed to ${formatSize(size)} and saved to Downloads"
+                    }
+                } else "Could not save PDF"
+            } else {
+                status = "Could not compress this PDF"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
     val canSave = when (tool) {
         PdfToolType.TO_IMAGE -> pages.isNotEmpty()
         PdfToolType.MERGE -> uris.isNotEmpty()
         PdfToolType.REORDER -> pages.isNotEmpty()
         PdfToolType.SPLIT -> selectedPages.isNotEmpty()
+        PdfToolType.COMPRESS -> uris.isNotEmpty()
     }
     val actionLabel = when (tool) {
         PdfToolType.TO_IMAGE -> "Save ${pages.size} images"
         PdfToolType.MERGE -> "Merge ${uris.size} PDFs"
         PdfToolType.REORDER -> "Save reordered PDF"
         PdfToolType.SPLIT -> "Save ${selectedPages.size} pages as PDF"
+        PdfToolType.COMPRESS -> "Compress PDF"
     }
 
     Scaffold(
@@ -315,6 +356,7 @@ fun PdfToolsScreen(
                                 PdfToolType.MERGE -> mergePdfs()
                                 PdfToolType.REORDER -> saveReordered()
                                 PdfToolType.SPLIT -> saveSplit()
+                                PdfToolType.COMPRESS -> compressPdf()
                             }
                         },
                         enabled = canSave && !busy,
@@ -357,6 +399,12 @@ fun PdfToolsScreen(
                         }
                     }
                 )
+                tool == PdfToolType.COMPRESS && uris.isNotEmpty() -> CompressContent(
+                    originalSize = originalSize,
+                    compressedSize = compressedSize,
+                    quality = quality,
+                    onQualityChange = { quality = it }
+                )
                 pages.isNotEmpty() -> ImageGrid(pages)
                 else -> EmptyPdfContent(
                     tool = tool,
@@ -391,6 +439,94 @@ private fun EmptyPdfContent(tool: PdfToolType, onPick: () -> Unit) {
         ) {
             Text(if (tool == PdfToolType.MERGE) "Choose PDFs" else "Choose PDF")
         }
+    }
+}
+
+private fun formatSize(bytes: Long): String {
+    if (bytes < 0) return "Unknown"
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "%.1f KB".format(kb)
+    return "%.1f MB".format(kb / 1024.0)
+}
+
+@Composable
+private fun CompressContent(
+    originalSize: Long,
+    compressedSize: Long?,
+    quality: Int,
+    onQualityChange: (Int) -> Unit
+) {
+    val options = listOf("Large" to 85, "Medium" to 60, "Small" to 40)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Text(
+            text = "Original size",
+            fontSize = 12.sp,
+            color = Muted
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = formatSize(originalSize),
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        compressedSize?.let { size ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Compressed size: ${formatSize(size)}",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = Brand
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "Quality",
+            fontSize = 12.sp,
+            color = Muted
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            options.forEach { (label, value) ->
+                val selected = quality == value
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (selected) Brand
+                            else MaterialTheme.colorScheme.surface
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) Brand else MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(50)
+                        )
+                        .clickable { onQualityChange(value) }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) Color.White
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Pages are re-rendered as images at the chosen quality. " +
+                "Small gives the tiniest file; Large keeps the most detail.",
+            fontSize = 12.sp,
+            color = Muted
+        )
     }
 }
 

@@ -89,6 +89,77 @@ object PdfTools {
         }
     }
 
+    fun fileSize(context: Context, uri: Uri): Long {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (index >= 0) cursor.getLong(index) else -1L
+                    } else -1L
+                } ?: -1L
+        }.getOrDefault(-1L)
+    }
+
+    /**
+     * Shrinks a PDF by rendering each page (max 1600px) and JPEG-round-tripping
+     * it at the chosen quality before writing it back out. Returns the output
+     * file size in bytes, or 0 on failure. Pages become images (like merge) —
+     * true vector/JBIG2 compression is out of scope for this phase.
+     */
+    fun compress(context: Context, uri: Uri, quality: Int, output: File): Long {
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                PdfRenderer(descriptor).use { renderer ->
+                    val bitmaps = ArrayList<Bitmap>()
+                    try {
+                        for (index in 0 until min(renderer.pageCount, 300)) {
+                            renderer.openPage(index).use { page ->
+                                val longest = max(page.width, page.height).coerceAtLeast(1)
+                                val scale = min(2.0f, 1600f / longest)
+                                val width = (page.width * scale).roundToInt().coerceAtLeast(1)
+                                val height = (page.height * scale).roundToInt().coerceAtLeast(1)
+                                val bitmap = Bitmap.createBitmap(
+                                    width,
+                                    height,
+                                    Bitmap.Config.ARGB_8888
+                                )
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(
+                                    bitmap,
+                                    null,
+                                    null,
+                                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                                )
+                                val temp = File(
+                                    context.cacheDir,
+                                    "compress_${System.currentTimeMillis()}_$index.jpg"
+                                )
+                                try {
+                                    val decoded = if (ImageProcessor.saveJpeg(bitmap, temp, quality)) {
+                                        ImageProcessor.decodeFile(temp.absolutePath)
+                                    } else null
+                                    if (decoded != null && decoded !== bitmap) {
+                                        bitmaps.add(decoded)
+                                        bitmap.recycle()
+                                    } else {
+                                        bitmaps.add(bitmap)
+                                    }
+                                } finally {
+                                    temp.delete()
+                                }
+                            }
+                        }
+                        if (bitmaps.isEmpty()) 0L
+                        else if (createPdf(bitmaps, output)) output.length() else 0L
+                    } finally {
+                        bitmaps.forEach { it.recycle() }
+                    }
+                }
+            } ?: 0L
+        }.getOrDefault(0L)
+    }
+
     fun split(context: Context, uri: Uri, pageIndices: List<Int>, output: File): Int {
         if (pageIndices.isEmpty()) return 0
         return runCatching {
