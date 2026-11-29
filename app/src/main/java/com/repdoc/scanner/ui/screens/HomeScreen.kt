@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.CreditCard
@@ -123,6 +124,7 @@ fun HomeScreen(
     onMoveDocument: (String, String?) -> Unit,
     onSearch: (String, String?, String?) -> List<SearchHit>,
     onIdCard: () -> Unit,
+    onPassport: () -> Unit,
     onQr: () -> Unit,
     onReceiptScan: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
@@ -281,7 +283,7 @@ fun HomeScreen(
                 )
                 documents.isEmpty() && folders.isEmpty() -> Column(Modifier.fillMaxSize()) {
                     if (selectedTab == HomeTab.HOME) {
-                        HomeTools(onIdCard = onIdCard, onPdfTool = onPdfTool)
+                        HomeTools(onIdCard = onIdCard, onPassport = onPassport, onPdfTool = onPdfTool)
                     }
                     EmptyHome(
                         modifier = Modifier
@@ -292,7 +294,7 @@ fun HomeScreen(
                 }
                 filtered.isEmpty() && selectedFolder == null -> Column(Modifier.fillMaxSize()) {
                     if (selectedTab == HomeTab.HOME) {
-                        HomeTools(onIdCard = onIdCard, onPdfTool = onPdfTool)
+                        HomeTools(onIdCard = onIdCard, onPassport = onPassport, onPdfTool = onPdfTool)
                     }
                     EmptyHome(
                         modifier = Modifier
@@ -304,7 +306,7 @@ fun HomeScreen(
                 else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                     if (selectedTab == HomeTab.HOME) {
                         item(key = "home_tools") {
-                            HomeTools(onIdCard = onIdCard, onPdfTool = onPdfTool)
+                            HomeTools(onIdCard = onIdCard, onPassport = onPassport, onPdfTool = onPdfTool)
                         }
                     }
                     if (folders.isNotEmpty() && selectedFolder == null) {
@@ -1069,6 +1071,7 @@ private fun HomeBottomBar(
 @Composable
 private fun HomeTools(
     onIdCard: () -> Unit,
+    onPassport: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit
 ) {
     Column(
@@ -1109,6 +1112,46 @@ private fun HomeTools(
                 )
                 Text(
                     "Scan or import front and back",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text("›", fontSize = 22.sp, color = Muted)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                .clickable(onClick = onPassport)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.Book,
+                    contentDescription = null,
+                    tint = Brand,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Passport",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "Scan both pages of an open passport",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

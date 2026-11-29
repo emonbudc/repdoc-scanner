@@ -30,6 +30,7 @@ import com.repdoc.scanner.ui.screens.HomeScreen
 import com.repdoc.scanner.ui.screens.IdCardScreen
 import com.repdoc.scanner.ui.screens.OcrScreen
 import com.repdoc.scanner.ui.screens.PageViewerScreen
+import com.repdoc.scanner.ui.screens.PassportScreen
 import com.repdoc.scanner.ui.screens.PdfToolType
 import com.repdoc.scanner.ui.screens.PdfToolsScreen
 import com.repdoc.scanner.ui.screens.QrScreen
@@ -52,6 +53,7 @@ sealed interface Screen {
     data object Crop : Screen
     data object Filter : Screen
     data object IdCard : Screen
+    data object Passport : Screen
     data object Gallery : Screen
     data object Qr : Screen
     data class PdfTools(val tool: PdfToolType) : Screen
@@ -80,6 +82,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             }
             Screen.Filter -> Screen.Crop
             Screen.IdCard -> Screen.Home
+            Screen.Passport -> Screen.Home
             Screen.Gallery -> currentDocumentScreen(viewModel)
             Screen.Qr -> Screen.Home
             is Screen.PdfTools -> Screen.Home
@@ -278,6 +281,11 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 viewModel.activeDocumentId = null
                 screen = Screen.IdCard
             },
+            onPassport = {
+                viewModel.beginNewPage()
+                viewModel.activeDocumentId = null
+                screen = Screen.Passport
+            },
             onQr = { screen = Screen.Qr },
             onPdfTool = { tool -> screen = Screen.PdfTools(tool) },
             onDelete = viewModel::delete,
@@ -422,6 +430,15 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
         }
 
         Screen.IdCard -> IdCardScreen(
+            onBack = { screen = Screen.Home },
+            onCreate = { combined ->
+                viewModel.pendingBitmap = combined
+                viewModel.selectedFilter = com.repdoc.scanner.util.DocumentFilter.ORIGINAL
+                saveCurrent(combined)
+            }
+        )
+
+        Screen.Passport -> PassportScreen(
             onBack = { screen = Screen.Home },
             onCreate = { combined ->
                 viewModel.pendingBitmap = combined
