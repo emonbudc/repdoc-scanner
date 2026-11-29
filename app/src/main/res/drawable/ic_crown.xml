@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Gold crown (own design). -->
+    <path
+        android:fillColor="#F5B301"
+        android:pathData="M3,8l3.5,-4L9,7.5L12,3l3,4.5L17.5,4L21,8l-1.8,9H4.8L3,8z" />
+    <path
+        android:fillColor="#F5B301"
+        android:pathData="M5,19h14v2H5V19z" />
+</vector>
