@@ -105,12 +105,15 @@ import kotlinx.coroutines.withContext
 private val Brand = Color(0xFF00B796)
 
 /** Capture mode strip (CamScanner-style). More modes arrive in later phases. */
-enum class CaptureMode(val label: String) {
-    SINGLE("Single"),
+enum class ScanMode(val label: String) {
+    DOCUMENT("Document"),
     BATCH("Batch"),
     QR("QR"),
     RECEIPT("Receipt"),
-    COUNT("Count")
+    COUNT("Count"),
+    PASSPORT("Passport"),
+    BOOK("Book"),
+    SLIDES("Slides")
 }
 
 @Composable
@@ -118,7 +121,7 @@ fun CameraScreen(
     onClose: () -> Unit,
     onCaptured: (List<String>) -> Unit,
     onImport: () -> Unit,
-    initialMode: CaptureMode = CaptureMode.SINGLE
+    initialMode: ScanMode = ScanMode.DOCUMENT
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -256,7 +259,7 @@ fun CameraScreen(
             .orEmpty()
         if (leftovers.isNotEmpty()) {
             capturedFiles.addAll(leftovers)
-            if (mode == CaptureMode.SINGLE) mode = CaptureMode.BATCH
+            if (mode == ScanMode.DOCUMENT) mode = ScanMode.BATCH
             Toast.makeText(
                 context,
                 "Resumed ${leftovers.size} unfinished captures",
@@ -286,8 +289,8 @@ fun CameraScreen(
     fun afterSaved(file: File) {
         capturedFiles.add(file)
         when (modeState.value) {
-            CaptureMode.BATCH, CaptureMode.QR -> Unit
-            CaptureMode.COUNT -> {
+            ScanMode.BATCH, ScanMode.QR -> Unit
+            ScanMode.COUNT -> {
                 scope.launch {
                     val counted = withContext(Dispatchers.IO) {
                         ImageProcessor.decodeFile(file.absolutePath, 1200)?.let { bmp ->
@@ -358,7 +361,7 @@ fun CameraScreen(
                         analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
                             try {
                                 // QR mode: decode frames (throttled) — no shutter needed.
-                                if (modeState.value == CaptureMode.QR) {
+                                if (modeState.value == ScanMode.QR) {
                                     val now = System.currentTimeMillis()
                                     if (!qrPausedState.value && now - lastQrAt.get() >= 250) {
                                         lastQrAt.set(now)
@@ -387,7 +390,7 @@ fun CameraScreen(
                                     return@setAnalyzer
                                 }
                                 // Count mode: live object count (throttled).
-                                if (modeState.value == CaptureMode.COUNT) {
+                                if (modeState.value == ScanMode.COUNT) {
                                     val now = System.currentTimeMillis()
                                     if (now - lastCountAt.get() >= 500) {
                                         lastCountAt.set(now)
@@ -478,11 +481,14 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize()
             )
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val inset = size.minDimension * 0.08f
+                // Guide frame changes per mode: book shows a centre fold line,
+                // passport/slides use a wide landscape frame.
+                val wideFrame = mode == ScanMode.PASSPORT || mode == ScanMode.SLIDES
+                val inset = size.minDimension * if (wideFrame) 0.05f else 0.08f
                 val left = inset
-                val top = size.height * 0.16f
+                val top = size.height * if (wideFrame) 0.28f else 0.16f
                 val right = size.width - inset
-                val bottom = size.height * 0.78f
+                val bottom = size.height * if (wideFrame) 0.66f else 0.78f
                 val length = size.minDimension * 0.08f
                 val stroke = 3.dp.toPx()
                 fun corner(x: Float, y: Float, dx: Float, dy: Float) {
@@ -493,12 +499,20 @@ fun CameraScreen(
                 corner(right, top, -length, length)
                 corner(left, bottom, length, -length)
                 corner(right, bottom, -length, -length)
+                if (mode == ScanMode.BOOK) {
+                    // Fold line down the middle of the open book.
+                    val midX = (left + right) / 2f
+                    drawLine(Brand, Offset(midX, top), Offset(midX, bottom), stroke, StrokeCap.Round)
+                }
             }
             Text(
                 text = when {
-                    mode == CaptureMode.QR -> "Point at a QR or barcode"
-                    mode == CaptureMode.RECEIPT -> "Point at a receipt"
-                    mode == CaptureMode.COUNT -> liveCount?.let { "$it objects" }
+                    mode == ScanMode.QR -> "Point at a QR or barcode"
+                    mode == ScanMode.RECEIPT -> "Point at a receipt"
+                    mode == ScanMode.PASSPORT -> "Align the open passport within the frame"
+                    mode == ScanMode.BOOK -> "Align the open book — fold in the middle"
+                    mode == ScanMode.SLIDES -> "Align the slide or screen within the frame"
+                    mode == ScanMode.COUNT -> liveCount?.let { "$it objects" }
                         ?: "Counting objects…"
                     borderDetected -> "Document detected"
                     autoCapture -> "Auto capture is on"
@@ -587,7 +601,7 @@ fun CameraScreen(
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
             Spacer(Modifier.weight(1f))
-            if (mode == CaptureMode.BATCH && capturedFiles.isNotEmpty()) {
+            if (mode == ScanMode.BATCH && capturedFiles.isNotEmpty()) {
                 TextButton(onClick = { onCaptured(capturedFiles.map { it.absolutePath }) }) {
                     Text("Done (${capturedFiles.size})", color = Color.White)
                 }
@@ -628,7 +642,7 @@ fun CameraScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.Center
             ) {
-                CaptureMode.entries.forEachIndexed { index, entry ->
+                ScanMode.entries.forEachIndexed { index, entry ->
                     val selected = mode == entry
                     Text(
                         text = entry.label,
@@ -644,7 +658,7 @@ fun CameraScreen(
                             .clickable { mode = entry }
                             .padding(horizontal = 16.dp, vertical = 7.dp)
                     )
-                    if (index < CaptureMode.entries.lastIndex) {
+                    if (index < ScanMode.entries.lastIndex) {
                         Spacer(Modifier.width(8.dp))
                     }
                 }
@@ -753,7 +767,7 @@ fun CameraScreen(
                         }
                     }
                 }
-                if (mode != CaptureMode.QR) {
+                if (mode != ScanMode.QR) {
                     Box(
                         modifier = Modifier
                             .size(78.dp)
@@ -788,12 +802,15 @@ fun CameraScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = when {
-                    mode == CaptureMode.QR -> "Scanning for codes…"
-                    mode == CaptureMode.RECEIPT -> "Receipt: total and date will be read"
-                    mode == CaptureMode.COUNT -> "Count: point at the objects"
-                    mode == CaptureMode.BATCH && capturedFiles.isNotEmpty() ->
+                    mode == ScanMode.QR -> "Scanning for codes…"
+                    mode == ScanMode.RECEIPT -> "Receipt: total and date will be read"
+                    mode == ScanMode.COUNT -> "Count: point at the objects"
+                    mode == ScanMode.PASSPORT -> "Passport: capture the open spread"
+                    mode == ScanMode.BOOK -> "Book: each photo becomes two pages"
+                    mode == ScanMode.SLIDES -> "Slides: capture the presentation screen"
+                    mode == ScanMode.BATCH && capturedFiles.isNotEmpty() ->
                         "Tap Done to process ${capturedFiles.size} pages"
-                    mode == CaptureMode.BATCH -> "Batch: capture each page"
+                    mode == ScanMode.BATCH -> "Batch: capture each page"
                     else -> "Scan"
                 },
                 color = Color.White.copy(alpha = 0.88f),

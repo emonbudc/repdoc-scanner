@@ -21,7 +21,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.ui.screens.CameraScreen
-import com.repdoc.scanner.ui.screens.CaptureMode
+import com.repdoc.scanner.ui.screens.ScanMode
 import com.repdoc.scanner.ui.screens.CropScreen
 import com.repdoc.scanner.ui.screens.DocumentScreen
 import com.repdoc.scanner.ui.screens.FilterScreen
@@ -66,7 +66,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
     val documents by viewModel.documents.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    var cameraMode by remember { mutableStateOf(CaptureMode.SINGLE) }
+    var cameraMode by remember { mutableStateOf(ScanMode.DOCUMENT) }
     var importExportType by remember { mutableStateOf<ImportExportType?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -181,10 +181,10 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 screen = Screen.Crop
             } else {
                 viewModel.resetPending()
-                if (cameraMode == CaptureMode.RECEIPT) {
+                if (cameraMode == ScanMode.RECEIPT) {
                     // Receipt mode: jump straight to OCR so the parsed
                     // total / date card shows up right away.
-                    cameraMode = CaptureMode.SINGLE
+                    cameraMode = ScanMode.DOCUMENT
                     val lastPage = doc.pages.lastOrNull()
                     screen = if (lastPage != null) {
                         Screen.Ocr(doc.id, lastPage.id, autoRun = true)
@@ -255,13 +255,13 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 screen = Screen.Ocr(documentId, pageId, autoRun = true)
             },
             onScan = {
-                cameraMode = CaptureMode.SINGLE
+                cameraMode = ScanMode.DOCUMENT
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
             },
             onReceiptScan = {
-                cameraMode = CaptureMode.RECEIPT
+                cameraMode = ScanMode.RECEIPT
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
@@ -497,7 +497,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
         Screen.Qr -> QrScreen(
             onBack = { screen = Screen.Home },
             onScan = {
-                cameraMode = CaptureMode.QR
+                cameraMode = ScanMode.QR
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
@@ -514,7 +514,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             viewModel = viewModel,
             onBack = { screen = Screen.Home },
             onAddPage = {
-                cameraMode = CaptureMode.SINGLE
+                cameraMode = ScanMode.DOCUMENT
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = current.id
                 screen = Screen.Camera
