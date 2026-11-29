@@ -37,10 +37,11 @@ object OcrEngine {
     suspend fun recognize(
         context: Context,
         bitmap: Bitmap,
-        language: OcrLanguage = OcrLanguage.BANGLA_ENGLISH
+        language: OcrLanguage = OcrLanguage.BANGLA_ENGLISH,
+        pageSegMode: Int = TessBaseAPI.PageSegMode.PSM_AUTO
     ): String = withContext(Dispatchers.IO) {
         val tesseractText = runCatching {
-            recognizeTesseract(context, bitmap, language.code)
+            recognizeTesseract(context, bitmap, language.code, pageSegMode)
         }.getOrDefault("")
         if (tesseractText.isNotBlank()) return@withContext tesseractText
         runCatching { recognizeMlKit(bitmap) }.getOrDefault("")
@@ -55,18 +56,24 @@ object OcrEngine {
         context: Context,
         bitmaps: List<Bitmap>,
         language: OcrLanguage = OcrLanguage.BANGLA_ENGLISH,
+        pageSegMode: Int = TessBaseAPI.PageSegMode.PSM_AUTO,
         onProgress: ((done: Int, total: Int) -> Unit)? = null
     ): List<String> = withContext(Dispatchers.IO) {
         val results = ArrayList<String>(bitmaps.size)
         bitmaps.forEachIndexed { index, bitmap ->
-            val text = runCatching { recognize(context, bitmap, language) }.getOrDefault("")
+            val text = runCatching { recognize(context, bitmap, language, pageSegMode) }.getOrDefault("")
             results.add(text)
             onProgress?.invoke(index + 1, bitmaps.size)
         }
         results
     }
 
-    private fun recognizeTesseract(context: Context, bitmap: Bitmap, language: String): String {
+    private fun recognizeTesseract(
+        context: Context,
+        bitmap: Bitmap,
+        language: String,
+        pageSegMode: Int = TessBaseAPI.PageSegMode.PSM_AUTO
+    ): String {
         synchronized(lock) {
             val engine = tess ?: TessBaseAPI().also { tess = it }
             if (tessLanguage != language) {
@@ -79,7 +86,7 @@ object OcrEngine {
                 }
                 tessLanguage = language
             }
-            engine.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+            engine.pageSegMode = pageSegMode
             engine.setImage(bitmap)
             return engine.utF8Text.orEmpty()
         }

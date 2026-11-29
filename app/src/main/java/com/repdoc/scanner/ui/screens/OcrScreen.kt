@@ -114,6 +114,8 @@ fun OcrScreen(
     var translateSourceMenu by remember { mutableStateOf(false) }
     var translateTargetMenu by remember { mutableStateOf(false) }
     var translateSourcePicked by remember { mutableStateOf(false) }
+    // Formula mode (phase 3, 4.8): single-block PSM + English, best effort.
+    var formulaMode by remember { mutableStateOf(false) }
     val batchRunning = viewModel.batchOcrRunning
     val batchProgress = viewModel.batchOcrProgress
     val pageCount = document?.pages?.size ?: 0
@@ -130,7 +132,16 @@ fun OcrScreen(
         recognizing = true
         scope.launch {
             val result = runCatching {
-                OcrEngine.recognize(context, image, language)
+                if (formulaMode) {
+                    OcrEngine.recognize(
+                        context,
+                        image,
+                        OcrLanguage.ENGLISH,
+                        pageSegMode = com.googlecode.tesseract.android.TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
+                    )
+                } else {
+                    OcrEngine.recognize(context, image, language)
+                }
             }.getOrDefault("")
             recognizing = false
             if (result.isNotBlank()) {
@@ -209,6 +220,14 @@ fun OcrScreen(
                             }
                         }
                     }
+                    // Formula mode toggle (phase 3, 4.8): single-block + English.
+                    TextButton(onClick = { formulaMode = !formulaMode }) {
+                        Text(
+                            "ƒx",
+                            color = if (formulaMode) Brand else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     IconButton(
                         onClick = { recognize() },
                         enabled = bitmap != null && !recognizing
@@ -285,6 +304,15 @@ fun OcrScreen(
                     TranslateTabButton("মূল লেখা", !showTranslation) { showTranslation = false }
                     TranslateTabButton("অনুবাদ", showTranslation) { showTranslation = true }
                 }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (formulaMode && text.isNotBlank()) {
+                Text(
+                    "সূত্র মোড: পাতাটা একটাই ব্লক হিসেবে পড়া হয় — জটিল সূত্রে ভুল হতে পারে।",
+                    fontSize = 12.sp,
+                    color = Muted,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
                 Spacer(Modifier.height(8.dp))
             }
             if (recognizing) {
