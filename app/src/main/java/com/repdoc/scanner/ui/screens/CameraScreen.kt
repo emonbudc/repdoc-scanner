@@ -6,6 +6,7 @@ import android.view.Surface
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -32,22 +33,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FlashAuto
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,14 +82,22 @@ import com.repdoc.scanner.util.ImageProcessor
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.delay
 
 private val Brand = Color(0xFF00B796)
+
+/** Capture mode strip (CamScanner-style). More modes arrive in later phases. */
+enum class CaptureMode(val label: String) {
+    SINGLE("Single"),
+    BATCH("Batch")
+}
 
 @Composable
 fun CameraScreen(
     onClose: () -> Unit,
     onCaptured: (List<String>) -> Unit,
-    onImport: () -> Unit
+    onImport: () -> Unit,
+    initialMode: CaptureMode = CaptureMode.SINGLE
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -101,14 +115,22 @@ fun CameraScreen(
         )
     }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_OFF) }
     var capturing by remember { mutableStateOf(false) }
     var autoCapture by remember { mutableStateOf(false) }
+    var mode by remember(initialMode) { mutableStateOf(initialMode) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var maxZoomRatio by remember { mutableFloatStateOf(1f) }
+    var borderDetected by remember { mutableStateOf(false) }
     val capturedFiles = remember { mutableStateListOf<File>() }
     val autoCaptureState = rememberUpdatedState(autoCapture)
     val capturingState = rememberUpdatedState(capturing)
+    val modeState = rememberUpdatedState(mode)
+    val onCapturedState = rememberUpdatedState(onCaptured)
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val lastAutoCaptureAt = remember { AtomicLong(0L) }
+    val lastDetectionAt = remember { AtomicLong(0L) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -116,6 +138,37 @@ fun CameraScreen(
 
     LaunchedEffect(Unit) {
         if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+        // Resume an unfinished batch: captures survive in cacheDir until Done is pressed.
+        val dir = File(context.cacheDir, "captures")
+        val leftovers = dir.listFiles()
+            ?.filter { it.isFile }
+            ?.sortedBy { it.lastModified() }
+            .orEmpty()
+        if (leftovers.isNotEmpty()) {
+            capturedFiles.addAll(leftovers)
+            if (mode == CaptureMode.SINGLE) mode = CaptureMode.BATCH
+            Toast.makeText(
+                context,
+                "Resumed ${leftovers.size} unfinished captures",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // Detection pill state: stays lit for 2s after the last detected border.
+    LaunchedEffect(Unit) {
+        while (true) {
+            borderDetected = System.currentTimeMillis() - lastDetectionAt.get() < 2000
+            delay(400)
+        }
+    }
+
+    LaunchedEffect(camera) {
+        val cam = camera ?: return@LaunchedEffect
+        cam.cameraInfo.zoomState.observe(lifecycleOwner) { state ->
+            maxZoomRatio = state.maxZoomRatio
+            zoomRatio = state.zoomRatio
+        }
     }
 
     fun capture() {
@@ -133,6 +186,9 @@ fun CameraScreen(
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     capturing = false
                     capturedFiles.add(file)
+                    if (modeState.value == CaptureMode.SINGLE) {
+                        onCapturedState.value(listOf(file.absolutePath))
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
@@ -181,6 +237,7 @@ fun CameraScreen(
                                 if (scaled !== bitmap) scaled.recycle()
                                 bitmap.recycle()
                                 if (detected != null) {
+                                    lastDetectionAt.set(now)
                                     lastAutoCaptureAt.set(now)
                                     ContextCompat.getMainExecutor(context).execute { capture() }
                                 }
@@ -193,7 +250,7 @@ fun CameraScreen(
                 analysis = imageAnalysis
                 imageCapture = capture
                 provider.unbindAll()
-                provider.bindToLifecycle(
+                camera = provider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
@@ -210,6 +267,7 @@ fun CameraScreen(
                 if (future.isDone) future.get().unbindAll()
             }
             imageCapture = null
+            camera = null
         }
     }
 
@@ -249,7 +307,11 @@ fun CameraScreen(
                 corner(right, bottom, -length, -length)
             }
             Text(
-                text = if (autoCapture) "Auto capture is on" else "Align document within frame",
+                text = when {
+                    borderDetected -> "Document detected"
+                    autoCapture -> "Auto capture is on"
+                    else -> "Align document within frame"
+                },
                 color = Color.White.copy(alpha = 0.94f),
                 fontSize = 13.sp,
                 modifier = Modifier
@@ -257,7 +319,10 @@ fun CameraScreen(
                     .statusBarsPadding()
                     .padding(top = 88.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.42f))
+                    .background(
+                        if (borderDetected) Brand.copy(alpha = 0.85f)
+                        else Color.Black.copy(alpha = 0.42f)
+                    )
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             )
         } else {
@@ -308,7 +373,7 @@ fun CameraScreen(
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
             Spacer(Modifier.weight(1f))
-            if (capturedFiles.isNotEmpty()) {
+            if (mode == CaptureMode.BATCH && capturedFiles.isNotEmpty()) {
                 TextButton(onClick = { onCaptured(capturedFiles.map { it.absolutePath }) }) {
                     Text("Done (${capturedFiles.size})", color = Color.White)
                 }
@@ -342,6 +407,91 @@ fun CameraScreen(
                 .padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Mode strip (CamScanner-style): Single / Batch — more modes in later phases.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                CaptureMode.entries.forEachIndexed { index, entry ->
+                    val selected = mode == entry
+                    Text(
+                        text = entry.label,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.75f),
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) Brand
+                                else Color.White.copy(alpha = 0.12f)
+                            )
+                            .clickable { mode = entry }
+                            .padding(horizontal = 16.dp, vertical = 7.dp)
+                    )
+                    if (index < CaptureMode.entries.lastIndex) {
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (camera != null && maxZoomRatio > 1.01f) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            val target = (zoomRatio - 0.5f).coerceAtLeast(1f)
+                            camera?.cameraControl?.setZoomRatio(target)
+                            zoomRatio = target
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Remove,
+                            contentDescription = "Zoom out",
+                            tint = Color.White
+                        )
+                    }
+                    Slider(
+                        value = zoomRatio,
+                        onValueChange = {
+                            camera?.cameraControl?.setZoomRatio(it)
+                            zoomRatio = it
+                        },
+                        valueRange = 1f..maxZoomRatio,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Brand,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+                        )
+                    )
+                    IconButton(
+                        onClick = {
+                            val target = (zoomRatio + 0.5f).coerceAtMost(maxZoomRatio)
+                            camera?.cameraControl?.setZoomRatio(target)
+                            zoomRatio = target
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Add,
+                            contentDescription = "Zoom in",
+                            tint = Color.White
+                        )
+                    }
+                    Text(
+                        text = "%.1f×".format(zoomRatio),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -416,7 +566,12 @@ fun CameraScreen(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = if (capturedFiles.isEmpty()) "Scan" else "Tap Done to process ${capturedFiles.size} pages",
+                text = when {
+                    mode == CaptureMode.BATCH && capturedFiles.isNotEmpty() ->
+                        "Tap Done to process ${capturedFiles.size} pages"
+                    mode == CaptureMode.BATCH -> "Batch: capture each page"
+                    else -> "Scan"
+                },
                 color = Color.White.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 modifier = Modifier

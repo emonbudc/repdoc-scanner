@@ -37,6 +37,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         application.getSharedPreferences("repdoc_settings", Context.MODE_PRIVATE)
             .getBoolean("auto_save", true)
     )
+    private val settingsPrefs =
+        application.getSharedPreferences("repdoc_settings", Context.MODE_PRIVATE)
+    var batchAutoBorder by mutableStateOf(
+        settingsPrefs.getBoolean("batch_auto_border", true)
+    )
+    var batchDefaultFilter by mutableStateOf(
+        DocumentFilter.entries.firstOrNull {
+            it.name == settingsPrefs.getString("batch_default_filter", null)
+        } ?: DocumentFilter.MAGIC_COLOR
+    )
     var editingDocumentId by mutableStateOf<String?>(null)
     var editingPageId by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
@@ -60,6 +70,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .edit()
             .putBoolean("auto_save", enabled)
             .apply()
+    }
+
+    fun updateBatchAutoBorder(enabled: Boolean) {
+        batchAutoBorder = enabled
+        settingsPrefs.edit().putBoolean("batch_auto_border", enabled).apply()
+    }
+
+    fun updateBatchDefaultFilter(filter: DocumentFilter) {
+        batchDefaultFilter = filter
+        settingsPrefs.edit().putString("batch_default_filter", filter.name).apply()
     }
 
     fun reload() {
@@ -131,7 +151,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         pendingBitmaps = bitmaps
         pendingIndex = 0
         pendingBitmap = bitmaps.first()
-        selectedFilter = DocumentFilter.MAGIC_COLOR
+        selectedFilter = batchDefaultFilter
         editingDocumentId = null
         editingPageId = null
     }
@@ -140,7 +160,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (pendingIndex + 1 < pendingBitmaps.size) {
             pendingIndex += 1
             pendingBitmap = pendingBitmaps[pendingIndex]
-            selectedFilter = DocumentFilter.MAGIC_COLOR
+            selectedFilter = batchDefaultFilter
             return pendingBitmap
         }
         pendingBitmaps = emptyList()

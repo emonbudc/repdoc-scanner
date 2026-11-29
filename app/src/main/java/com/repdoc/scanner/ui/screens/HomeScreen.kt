@@ -43,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -75,6 +76,7 @@ import com.repdoc.scanner.R
 import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.data.Folder
 import com.repdoc.scanner.data.SearchHit
+import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.UpdateChecker
 import com.repdoc.scanner.util.UpdateInfo
 import kotlinx.coroutines.launch
@@ -117,7 +119,11 @@ fun HomeScreen(
     onIdCard: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
     autoSave: Boolean,
-    onAutoSaveChange: (Boolean) -> Unit
+    onAutoSaveChange: (Boolean) -> Unit,
+    batchAutoBorder: Boolean,
+    onBatchAutoBorderChange: (Boolean) -> Unit,
+    batchDefaultFilter: DocumentFilter,
+    onBatchDefaultFilterChange: (DocumentFilter) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -189,7 +195,11 @@ fun HomeScreen(
                     documentCount = documents.size,
                     folderCount = folders.size,
                     autoSave = autoSave,
-                    onAutoSaveChange = onAutoSaveChange
+                    onAutoSaveChange = onAutoSaveChange,
+                    batchAutoBorder = batchAutoBorder,
+                    onBatchAutoBorderChange = onBatchAutoBorderChange,
+                    batchDefaultFilter = batchDefaultFilter,
+                    onBatchDefaultFilterChange = onBatchDefaultFilterChange
                 )
                 query.isNotBlank() -> SearchResults(
                     hits = hits,
@@ -987,7 +997,11 @@ private fun MeContent(
     documentCount: Int,
     folderCount: Int,
     autoSave: Boolean,
-    onAutoSaveChange: (Boolean) -> Unit
+    onAutoSaveChange: (Boolean) -> Unit,
+    batchAutoBorder: Boolean,
+    onBatchAutoBorderChange: (Boolean) -> Unit,
+    batchDefaultFilter: DocumentFilter,
+    onBatchDefaultFilterChange: (DocumentFilter) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -995,6 +1009,7 @@ private fun MeContent(
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
     var showReleaseFallback by remember { mutableStateOf(false) }
+    var filterDialog by remember { mutableStateOf(false) }
 
     fun checkForUpdates() {
         if (checkingUpdate) return
@@ -1054,12 +1069,59 @@ private fun MeContent(
             checked = autoSave,
             onCheckedChange = onAutoSaveChange
         )
+        MeToggleRow(
+            label = "Auto border detection",
+            detail = "Detect page edges in batch scans",
+            checked = batchAutoBorder,
+            onCheckedChange = onBatchAutoBorderChange
+        )
+        MeRow(
+            label = "Batch default filter",
+            value = batchDefaultFilter.displayName,
+            onClick = { filterDialog = true }
+        )
         MeRow("Storage", "On this device")
         MeRow("Version", BuildConfig.VERSION_NAME)
         MeRow(
             label = "Check for updates",
             value = if (checkingUpdate) "Checking…" else "Latest",
             onClick = { checkForUpdates() }
+        )
+    }
+
+    if (filterDialog) {
+        AlertDialog(
+            onDismissRequest = { filterDialog = false },
+            title = { Text("Default filter for batch scans") },
+            text = {
+                Column {
+                    DocumentFilter.entries.forEach { filter ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onBatchDefaultFilterChange(filter)
+                                    filterDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = filter == batchDefaultFilter,
+                                onClick = {
+                                    onBatchDefaultFilterChange(filter)
+                                    filterDialog = false
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(filter.displayName, fontSize = 14.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { filterDialog = false }) { Text("Close") }
+            }
         )
     }
 

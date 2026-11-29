@@ -262,7 +262,11 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             onMoveDocument = { id, folderId -> viewModel.moveDocumentToFolder(id, folderId) },
             onSearch = { query, folderId -> viewModel.search(query, folderId) },
             autoSave = viewModel.autoSave,
-            onAutoSaveChange = viewModel::updateAutoSave
+            onAutoSaveChange = viewModel::updateAutoSave,
+            batchAutoBorder = viewModel.batchAutoBorder,
+            onBatchAutoBorderChange = viewModel::updateBatchAutoBorder,
+            batchDefaultFilter = viewModel.batchDefaultFilter,
+            onBatchDefaultFilterChange = viewModel::updateBatchDefaultFilter
         )
 
         Screen.Camera -> CameraScreen(
@@ -298,6 +302,13 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                                 "Imported first ${bitmaps.size} captures",
                                 Toast.LENGTH_SHORT
                             ).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                if (bitmaps.size == 1) "1 page captured"
+                                else "${bitmaps.size} pages captured",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                         viewModel.startImport(bitmaps)
                         screen = Screen.Crop
@@ -321,6 +332,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 CropScreen(
                     bitmap = bitmap,
                     onBack = { goBack() },
+                    autoDetect = viewModel.batchAutoBorder,
                     onDone = { cropped ->
                         viewModel.pendingBitmap = cropped
                         if (viewModel.editingPageId == null) {
