@@ -223,6 +223,7 @@ fun HomeScreen(
                     onScan = onScan,
                     onImport = onImportImage,
                     onQr = onQr,
+                    onStitch = onImportImage,
                     onFiles = { selectedTabName = HomeTab.FILES.name }
                 )
                 selectedTab == HomeTab.ME -> MeContent(
@@ -1109,6 +1110,7 @@ private fun ToolsContent(
     onScan: () -> Unit,
     onImport: () -> Unit,
     onQr: () -> Unit,
+    onStitch: () -> Unit,
     onFiles: () -> Unit
 ) {
     Column(
@@ -1155,7 +1157,13 @@ private fun ToolsContent(
                 onClick = onQr,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.weight(1f))
+            ToolCard(
+                title = "Stitch",
+                subtitle = "Join long photos into one",
+                icon = R.drawable.ic_stitch,
+                onClick = onStitch,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

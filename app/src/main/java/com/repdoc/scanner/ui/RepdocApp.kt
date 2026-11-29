@@ -38,6 +38,7 @@ import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.PdfExporter
 import com.repdoc.scanner.util.PdfImporter
+import com.repdoc.scanner.util.Stitcher
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -391,6 +392,29 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
 
         Screen.Gallery -> GalleryScreen(
             onBack = { screen = currentDocumentScreen(viewModel) },
+            onStitch = { uris: List<Uri> ->
+                scope.launch {
+                    val stitched = withContext(Dispatchers.IO) {
+                        val bitmaps = uris.mapNotNull {
+                            ImageProcessor.decodeBitmap(context, it, 2400)
+                        }
+                        val result = Stitcher.stitchAll(bitmaps)
+                        bitmaps.forEach { if (it !== result) it.recycle() }
+                        result
+                    }
+                    if (stitched == null) {
+                        Toast.makeText(
+                            context,
+                            "Could not stitch these images",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        importExportType = ImportExportType.IMAGE
+                        viewModel.startImport(listOf(stitched))
+                        screen = Screen.Crop
+                    }
+                }
+            },
             onImport = { uris: List<Uri> ->
                 scope.launch {
                     var truncated = false
