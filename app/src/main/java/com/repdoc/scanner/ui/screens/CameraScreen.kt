@@ -284,9 +284,48 @@ fun CameraScreen(
         }
     }
 
-    /** Shared post-save step: batch accumulates, QR needs no file, Count
-     *  shows its result dialog first, everything else goes straight on. */
+    /** Shared post-save step: batch accumulates, QR needs no file, Book
+     *  splits one photo into two pages, Count shows its result dialog
+     *  first, everything else goes straight on. */
     fun afterSaved(file: File) {
+        if (modeState.value == ScanMode.BOOK) {
+            scope.launch {
+                val split = withContext(Dispatchers.IO) {
+                    val source = ImageProcessor.decodeFile(file.absolutePath)
+                        ?: return@withContext null
+                    val pair = ImageProcessor.splitBookPage(source)
+                    if (pair == null) {
+                        source.recycle()
+                        return@withContext null
+                    }
+                    val dir = file.parentFile ?: return@withContext null
+                    val stamp = System.currentTimeMillis()
+                    val leftFile = File(dir, "book_left_$stamp.jpg")
+                    val rightFile = File(dir, "book_right_$stamp.jpg")
+                    val ok = ImageProcessor.saveJpeg(pair.first, leftFile, 94) &&
+                        ImageProcessor.saveJpeg(pair.second, rightFile, 94)
+                    pair.first.recycle()
+                    pair.second.recycle()
+                    source.recycle()
+                    if (!ok) {
+                        leftFile.delete()
+                        rightFile.delete()
+                        null
+                    } else {
+                        file.delete()
+                        listOf(leftFile.absolutePath, rightFile.absolutePath)
+                    }
+                }
+                if (split != null) {
+                    onCapturedState.value(split)
+                } else {
+                    // Split failed — keep the whole spread as one page.
+                    capturedFiles.add(file)
+                    onCapturedState.value(listOf(file.absolutePath))
+                }
+            }
+            return
+        }
         capturedFiles.add(file)
         when (modeState.value) {
             ScanMode.BATCH, ScanMode.QR -> Unit

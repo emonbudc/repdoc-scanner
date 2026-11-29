@@ -467,6 +467,76 @@ object ImageProcessor {
         return result
     }
 
+    /**
+     * Book mode: splits one photo of an open book into its left and right
+     * pages. The fold is found from a column-luma profile (the gutter is the
+     * darkest vertical band near the centre); when no clear gutter exists the
+     * page is split at the exact centre. Each half is trimmed of light
+     * borders afterwards. Returns null when the image is too small or the
+     * split would produce an unusable half. Pure Kotlin — no OpenCV call.
+     */
+    fun splitBookPage(bitmap: Bitmap): Pair<Bitmap, Bitmap>? {
+        if (bitmap.width < 200 || bitmap.height < 200) return null
+        return runCatching {
+            val foldX = detectFoldX(bitmap)
+            if (foldX < bitmap.width * 0.15f || foldX > bitmap.width * 0.85f) return null
+            val left = Bitmap.createBitmap(bitmap, 0, 0, foldX, bitmap.height)
+            val right = Bitmap.createBitmap(
+                bitmap, foldX, 0, bitmap.width - foldX, bitmap.height
+            )
+            trimLightBorder(left) to trimLightBorder(right)
+        }.getOrNull()
+    }
+
+    /**
+     * Finds the book gutter: the darkest column in the middle band of the
+     * image. Works on a downscaled copy (fast even on 12 MP photos). The
+     * middle 60% of the height is sampled so page headers/footers do not
+     * dominate, and only columns between 35% and 65% of the width are
+     * considered so a dark page edge is never mistaken for the fold.
+     */
+    fun detectFoldX(bitmap: Bitmap): Int {
+        val probe = scaled(bitmap, 400)
+        val width = probe.width
+        val height = probe.height
+        val top = (height * 0.2f).toInt()
+        val bottom = (height * 0.8f).toInt()
+        val fromX = (width * 0.35f).toInt().coerceAtLeast(1)
+        val toX = (width * 0.65f).toInt().coerceAtMost(width - 1)
+        var darkestX = width / 2
+        var darkestLuma = Int.MAX_VALUE
+        var totalLuma = 0L
+        var columns = 0
+        for (x in fromX..toX) {
+            var sum = 0L
+            var count = 0
+            var y = top
+            while (y < bottom) {
+                val pixel = probe.getPixel(x, y)
+                sum += (Color.red(pixel) * 299 + Color.green(pixel) * 587 +
+                    Color.blue(pixel) * 114) / 1000
+                count++
+                y += 4
+            }
+            if (count == 0) continue
+            val avg = (sum / count).toInt()
+            totalLuma += avg
+            columns++
+            if (avg < darkestLuma) {
+                darkestLuma = avg
+                darkestX = x
+            }
+        }
+        if (probe !== bitmap) probe.recycle()
+        if (columns == 0) return bitmap.width / 2
+        val meanLuma = (totalLuma / columns).toInt()
+        // Only trust the gutter when it is clearly darker than its neighbours;
+        // otherwise fall back to the exact centre.
+        val foldInProbe = if (darkestLuma < meanLuma * 0.85f) darkestX else width / 2
+        return (foldInProbe.toFloat() / width * bitmap.width).toInt()
+            .coerceIn(1, bitmap.width - 1)
+    }
+
     private fun sampleSize(width: Int, height: Int, maxDimension: Int): Int {
         if (width <= 0 || height <= 0) return 1
         var sample = 1
