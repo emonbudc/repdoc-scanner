@@ -260,13 +260,15 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             onRenameFolder = { id, name -> viewModel.renameFolder(id, name) },
             onDeleteFolder = { id -> viewModel.deleteFolder(id) },
             onMoveDocument = { id, folderId -> viewModel.moveDocumentToFolder(id, folderId) },
-            onSearch = { query, folderId -> viewModel.search(query, folderId) },
+            onSearch = { query, folderId, tag -> viewModel.search(query, folderId, tag) },
             autoSave = viewModel.autoSave,
             onAutoSaveChange = viewModel::updateAutoSave,
             batchAutoBorder = viewModel.batchAutoBorder,
             onBatchAutoBorderChange = viewModel::updateBatchAutoBorder,
             batchDefaultFilter = viewModel.batchDefaultFilter,
-            onBatchDefaultFilterChange = viewModel::updateBatchDefaultFilter
+            onBatchDefaultFilterChange = viewModel::updateBatchDefaultFilter,
+            selectedTag = viewModel.selectedTag,
+            onSelectTag = { viewModel.selectedTag = it }
         )
 
         Screen.Camera -> CameraScreen(

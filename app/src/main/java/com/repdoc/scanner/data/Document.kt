@@ -20,7 +20,8 @@ data class Document(
     val createdAt: Long,
     val updatedAt: Long,
     val pages: List<Page>,
-    val folderId: String? = null
+    val folderId: String? = null,
+    val tags: List<String> = emptyList()
 ) {
     val pageCount: Int get() = pages.size
 }

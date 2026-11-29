@@ -11,6 +11,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -93,7 +95,7 @@ import java.io.File
 private val Brand = Color(0xFF00B796)
 private val Muted = Color(0xFF9C9C9C)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DocumentScreen(
     documentId: String,
@@ -118,6 +120,10 @@ fun DocumentScreen(
     var exportingImages by remember { mutableStateOf(false) }
     var selectedPage by remember(documentId) { mutableStateOf<Page?>(null) }
     var deletePageTarget by remember { mutableStateOf<Page?>(null) }
+    var tagDialog by remember { mutableStateOf(false) }
+    val allTags = remember(documents) {
+        documents.flatMap { it.tags }.distinct().sorted()
+    }
 
     if (document == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -262,6 +268,13 @@ fun DocumentScreen(
                                     onClick = {
                                         menuOpen = false
                                         onImportPdf()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Edit tags") },
+                                    onClick = {
+                                        menuOpen = false
+                                        tagDialog = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -425,6 +438,109 @@ fun DocumentScreen(
                 }
             }
         }
+    }
+
+    if (tagDialog) {
+        var editTags by remember(document.id) { mutableStateOf(document.tags) }
+        var newTag by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { tagDialog = false },
+            title = { Text("Edit tags") },
+            text = {
+                Column {
+                    if (editTags.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            editTags.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .clickable { editTags = editTags - tag }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = "$tag  ✕",
+                                        fontSize = 12.sp,
+                                        color = Brand
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextField(
+                            value = newTag,
+                            onValueChange = { newTag = it },
+                            singleLine = true,
+                            label = { Text("New tag") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val clean = newTag.trim()
+                                if (clean.isNotBlank() && !editTags.contains(clean)) {
+                                    editTags = editTags + clean
+                                }
+                                newTag = ""
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Brand)
+                        ) {
+                            Text("Add")
+                        }
+                    }
+                    val suggestions = allTags.filterNot { editTags.contains(it) }
+                    if (suggestions.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Used before",
+                            fontSize = 12.sp,
+                            color = Muted
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            suggestions.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable { editTags = editTags + tag }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(text = tag, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Tap a tag to remove it.",
+                        fontSize = 11.sp,
+                        color = Muted
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.updateTags(document.id, editTags)
+                        tagDialog = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { tagDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (renameOpen) {

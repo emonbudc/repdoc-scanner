@@ -367,8 +367,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.moveDocumentToFolder(documentId, folderId) }
     }
 
-    fun search(query: String, folderId: String? = null): List<SearchHit> =
-        repository.search(query, folderId)
+    fun search(query: String, folderId: String? = null, tag: String? = null): List<SearchHit> =
+        repository.search(query, folderId, tag)
+
+    var selectedTag by mutableStateOf<String?>(null)
+
+    fun updateTags(id: String, tags: List<String>) {
+        viewModelScope.launch { repository.updateTags(id, tags) }
+    }
 
     fun resetPending() {
         pendingBitmap = null

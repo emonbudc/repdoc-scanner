@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,7 +116,7 @@ fun HomeScreen(
     onRenameFolder: (String, String) -> Unit,
     onDeleteFolder: (String) -> Unit,
     onMoveDocument: (String, String?) -> Unit,
-    onSearch: (String, String?) -> List<SearchHit>,
+    onSearch: (String, String?, String?) -> List<SearchHit>,
     onIdCard: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
     autoSave: Boolean,
@@ -123,7 +124,9 @@ fun HomeScreen(
     batchAutoBorder: Boolean,
     onBatchAutoBorderChange: (Boolean) -> Unit,
     batchDefaultFilter: DocumentFilter,
-    onBatchDefaultFilterChange: (DocumentFilter) -> Unit
+    onBatchDefaultFilterChange: (DocumentFilter) -> Unit,
+    selectedTag: String?,
+    onSelectTag: (String?) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -143,12 +146,16 @@ fun HomeScreen(
         if (selectedFolderId != null && selectedFolder == null) selectedFolderId = null
     }
 
-    val filtered = remember(documents, selectedFolderId) {
-        if (selectedFolderId == null) documents
-        else documents.filter { it.folderId == selectedFolderId }
+    val filtered = remember(documents, selectedFolderId, selectedTag) {
+        documents
+            .filter { selectedFolderId == null || it.folderId == selectedFolderId }
+            .filter { selectedTag == null || it.tags.contains(selectedTag) }
     }
-    val hits = remember(documents, query, selectedFolderId) {
-        if (query.isBlank()) emptyList() else onSearch(query, selectedFolderId)
+    val hits = remember(documents, query, selectedFolderId, selectedTag) {
+        if (query.isBlank()) emptyList() else onSearch(query, selectedFolderId, selectedTag)
+    }
+    val allTags = remember(documents) {
+        documents.flatMap { it.tags }.distinct().sorted()
     }
 
     Scaffold(
@@ -251,6 +258,15 @@ fun HomeScreen(
                                     folderMenuFor = null
                                     deleteFolder = it
                                 }
+                            )
+                        }
+                    }
+                    if (allTags.isNotEmpty()) {
+                        item(key = "tags") {
+                            TagStrip(
+                                tags = allTags,
+                                selectedTag = selectedTag,
+                                onSelect = onSelectTag
                             )
                         }
                     }
@@ -588,6 +604,52 @@ private fun HomeHeader(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TagStrip(
+    tags: List<String>,
+    selectedTag: String?,
+    onSelect: (String?) -> Unit
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "tag_all") {
+            TagChip(label = "All", selected = selectedTag == null, onClick = { onSelect(null) })
+        }
+        items(tags, key = { "tag_$it" }) { tag ->
+            TagChip(label = tag, selected = selectedTag == tag, onClick = { onSelect(tag) })
+        }
+    }
+}
+
+@Composable
+private fun TagChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) Brand else MaterialTheme.colorScheme.surface
+            )
+            .border(
+                1.dp,
+                if (selected) Brand else MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(50)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -1390,6 +1452,25 @@ private fun DocumentRow(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         color = Brand
+                    )
+                }
+            }
+            if (document.tags.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.LocalOffer,
+                        contentDescription = null,
+                        tint = Brand,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = document.tags.joinToString(", "),
+                        fontSize = 12.sp,
+                        color = Brand,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
