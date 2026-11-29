@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="Scan"
+        android:shortcutLongLabel="Scan a document">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.repdoc.scanner"
+            android:targetClass="com.repdoc.scanner.MainActivity">
+            <extra
+                android:name="com.repdoc.scanner.widget.TARGET"
+                android:value="scan" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_tab_doc_normal_24px"
+        android:shortcutShortLabel="Search"
+        android:shortcutLongLabel="Search documents">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.repdoc.scanner"
+            android:targetClass="com.repdoc.scanner.MainActivity">
+            <extra
+                android:name="com.repdoc.scanner.widget.TARGET"
+                android:value="search" />
+        </intent>
+    </shortcut>
+</shortcuts>

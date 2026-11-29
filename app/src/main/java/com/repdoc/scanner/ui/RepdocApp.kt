@@ -34,6 +34,7 @@ import com.repdoc.scanner.ui.screens.PassportScreen
 import com.repdoc.scanner.ui.screens.PdfToolType
 import com.repdoc.scanner.ui.screens.PdfToolsScreen
 import com.repdoc.scanner.ui.screens.QrScreen
+import com.repdoc.scanner.ui.widget.RepdocWidgetProvider
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
@@ -63,7 +64,12 @@ sealed interface Screen {
 }
 
 @Composable
-fun RepdocApp(viewModel: AppViewModel = viewModel()) {
+fun RepdocApp(
+    viewModel: AppViewModel = viewModel(),
+    startTarget: String? = null,
+    startDocId: String? = null,
+    startNonce: Int = 0
+) {
     val context = LocalContext.current
     val documents by viewModel.documents.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
@@ -71,6 +77,34 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
     var cameraMode by remember { mutableStateOf(ScanMode.DOCUMENT) }
     var importExportType by remember { mutableStateOf<ImportExportType?>(null) }
     val scope = rememberCoroutineScope()
+
+    // Widget / shortcut deep links (phase 3, 4.4): open the requested screen.
+    // startNonce bumps on every new intent so a repeated tap still navigates.
+    LaunchedEffect(startNonce) {
+        when (startTarget) {
+            RepdocWidgetProvider.TARGET_SCAN -> {
+                cameraMode = ScanMode.DOCUMENT
+                viewModel.beginNewPage()
+                viewModel.activeDocumentId = null
+                screen = Screen.Camera
+            }
+            RepdocWidgetProvider.TARGET_QR -> screen = Screen.Qr
+            RepdocWidgetProvider.TARGET_DOC -> {
+                val id = startDocId
+                if (id != null) {
+                    viewModel.activeDocumentId = id
+                    screen = Screen.Document(id)
+                }
+            }
+            RepdocWidgetProvider.TARGET_SEARCH -> screen = Screen.Home
+        }
+    }
+
+    // Keep the widget's recent-document slot fresh.
+    LaunchedEffect(documents) {
+        val recent = documents.maxByOrNull { it.updatedAt }
+        RepdocWidgetProvider.updateRecent(context, recent?.name, recent?.id)
+    }
 
     fun goBack() {
         screen = when (val current = screen) {
