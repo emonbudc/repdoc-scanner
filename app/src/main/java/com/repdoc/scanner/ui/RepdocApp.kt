@@ -36,6 +36,7 @@ import com.repdoc.scanner.ui.screens.GalleryScreen
 import com.repdoc.scanner.ui.screens.HomeScreen
 import com.repdoc.scanner.ui.screens.IdCardScreen
 import com.repdoc.scanner.ui.screens.OcrScreen
+import com.repdoc.scanner.ui.screens.OfficeViewerScreen
 import com.repdoc.scanner.ui.screens.PageViewerScreen
 import com.repdoc.scanner.ui.screens.PassportScreen
 import com.repdoc.scanner.ui.screens.PdfToolType
@@ -66,6 +67,7 @@ sealed interface Screen {
     data object Passport : Screen
     data object Gallery : Screen
     data object Qr : Screen
+    data class OfficeViewer(val uri: Uri, val name: String) : Screen
     data class PdfTools(val tool: PdfToolType) : Screen
     data class Document(val id: String) : Screen
     data class PageViewer(val documentId: String, val pageId: String) : Screen
@@ -182,6 +184,7 @@ fun RepdocApp(
             Screen.Passport -> Screen.Home
             Screen.Gallery -> currentDocumentScreen(viewModel)
             Screen.Qr -> Screen.Home
+            is Screen.OfficeViewer -> Screen.Home
             is Screen.PdfTools -> Screen.Home
             is Screen.Document -> Screen.Home
             is Screen.PageViewer -> Screen.Document(current.documentId)
@@ -333,6 +336,26 @@ fun RepdocApp(
         }
     }
 
+    // Office file picker (phase 3, 4.6): Word / Excel / PowerPoint.
+    val officeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val fileName = com.repdoc.scanner.util.PdfTools.displayName(context, uri)
+            screen = Screen.OfficeViewer(uri, fileName)
+        }
+    }
+
+    fun openOfficePicker() {
+        officeLauncher.launch(
+            arrayOf(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            )
+        )
+    }
+
     fun importPdf() {
         importExportType = null
         viewModel.beginNewPage()
@@ -384,6 +407,7 @@ fun RepdocApp(
                 screen = Screen.Passport
             },
             onQr = { screen = Screen.Qr },
+            onOffice = { openOfficePicker() },
             onPdfTool = { tool -> screen = Screen.PdfTools(tool) },
             onDelete = viewModel::delete,
             onExportPdfs = { ids ->
@@ -618,6 +642,12 @@ fun RepdocApp(
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
             }
+        )
+
+        is Screen.OfficeViewer -> OfficeViewerScreen(
+            name = current.name,
+            uri = current.uri,
+            onBack = { screen = Screen.Home }
         )
 
         is Screen.PdfTools -> PdfToolsScreen(

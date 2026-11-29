@@ -127,6 +127,7 @@ fun HomeScreen(
     onIdCard: () -> Unit,
     onPassport: () -> Unit,
     onQr: () -> Unit,
+    onOffice: () -> Unit,
     onReceiptScan: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
     backgroundProgress: Pair<Int, Int>? = null,
@@ -277,6 +278,7 @@ fun HomeScreen(
                     onQr = onQr,
                     onStitch = onImportImage,
                     onReceipt = onReceiptScan,
+                    onOffice = onOffice,
                     onFiles = { selectedTabName = HomeTab.FILES.name }
                 )
                 selectedTab == HomeTab.ME -> MeContent(
@@ -1239,6 +1241,7 @@ private fun ToolsContent(
     onQr: () -> Unit,
     onStitch: () -> Unit,
     onReceipt: () -> Unit,
+    onOffice: () -> Unit,
     onFiles: () -> Unit
 ) {
     Column(
@@ -1299,6 +1302,16 @@ private fun ToolsContent(
                 subtitle = "Scan a receipt, read its total",
                 icon = R.drawable.ic_receipt,
                 onClick = onReceipt,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolCard(
+                title = "Office",
+                subtitle = "Open Word, Excel or PPT",
+                icon = R.drawable.ic_word,
+                onClick = onOffice,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.weight(1f))
