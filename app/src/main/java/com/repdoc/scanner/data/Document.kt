@@ -11,7 +11,9 @@ data class Page(
 data class Folder(
     val id: String,
     val name: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val passwordHash: String? = null,
+    val isLocked: Boolean = false
 )
 
 data class Document(
@@ -21,7 +23,9 @@ data class Document(
     val updatedAt: Long,
     val pages: List<Page>,
     val folderId: String? = null,
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val passwordHash: String? = null,
+    val isLocked: Boolean = false
 ) {
     val pageCount: Int get() = pages.size
 }

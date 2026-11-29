@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -126,7 +127,12 @@ fun HomeScreen(
     batchDefaultFilter: DocumentFilter,
     onBatchDefaultFilterChange: (DocumentFilter) -> Unit,
     selectedTag: String?,
-    onSelectTag: (String?) -> Unit
+    onSelectTag: (String?) -> Unit,
+    unlockedDocumentIds: Set<String>,
+    unlockedFolderIds: Set<String>,
+    onUnlockDocument: (String) -> Unit,
+    onUnlockFolder: (String) -> Unit,
+    onSetFolderLock: (String, String?) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -146,13 +152,33 @@ fun HomeScreen(
         if (selectedFolderId != null && selectedFolder == null) selectedFolderId = null
     }
 
-    val filtered = remember(documents, selectedFolderId, selectedTag) {
+    var unlockDoc by remember { mutableStateOf<Document?>(null) }
+    var unlockFolder by remember { mutableStateOf<Folder?>(null) }
+    var setPinFolder by remember { mutableStateOf<Folder?>(null) }
+    var removeLockFolder by remember { mutableStateOf<Folder?>(null) }
+    val lockedFolderIds = remember(folders) {
+        folders.filter { it.isLocked }.map { it.id }.toSet()
+    }
+    val filtered = remember(documents, selectedFolderId, selectedTag, lockedFolderIds, unlockedFolderIds) {
         documents
             .filter { selectedFolderId == null || it.folderId == selectedFolderId }
             .filter { selectedTag == null || it.tags.contains(selectedTag) }
+            .filter { doc ->
+                doc.folderId == null ||
+                    !lockedFolderIds.contains(doc.folderId) ||
+                    unlockedFolderIds.contains(doc.folderId)
+            }
     }
-    val hits = remember(documents, query, selectedFolderId, selectedTag) {
-        if (query.isBlank()) emptyList() else onSearch(query, selectedFolderId, selectedTag)
+    val hits = remember(documents, query, selectedFolderId, selectedTag, unlockedDocumentIds, unlockedFolderIds) {
+        if (query.isBlank()) emptyList()
+        else onSearch(query, selectedFolderId, selectedTag).filter { hit ->
+            val doc = hit.document
+            val docLocked = doc.isLocked && !unlockedDocumentIds.contains(doc.id)
+            val folderLocked = doc.folderId != null &&
+                lockedFolderIds.contains(doc.folderId) &&
+                !unlockedFolderIds.contains(doc.folderId)
+            !docLocked && !folderLocked
+        }
     }
     val allTags = remember(documents) {
         documents.flatMap { it.tags }.distinct().sorted()
@@ -210,7 +236,16 @@ fun HomeScreen(
                 )
                 query.isNotBlank() -> SearchResults(
                     hits = hits,
-                    onOpen = onOpen,
+                    onOpen = { id ->
+                        val doc = documents.firstOrNull { it.id == id }
+                        if (doc != null && doc.isLocked &&
+                            !unlockedDocumentIds.contains(id)
+                        ) {
+                            unlockDoc = doc
+                        } else {
+                            onOpen(id)
+                        }
+                    },
                     onOpenPage = onOpenPage
                 )
                 documents.isEmpty() && folders.isEmpty() -> Column(Modifier.fillMaxSize()) {
@@ -247,7 +282,15 @@ fun HomeScreen(
                                 folders = folders,
                                 selectedFolderId = selectedFolderId,
                                 menuFor = folderMenuFor,
-                                onSelect = { selectedFolderId = it.id },
+                                onSelect = { folder ->
+                                    if (folder.isLocked &&
+                                        !unlockedFolderIds.contains(folder.id)
+                                    ) {
+                                        unlockFolder = folder
+                                    } else {
+                                        selectedFolderId = folder.id
+                                    }
+                                },
                                 onMenu = { folderMenuFor = it.id },
                                 onDismissMenu = { folderMenuFor = null },
                                 onRename = {
@@ -257,6 +300,14 @@ fun HomeScreen(
                                 onDelete = {
                                     folderMenuFor = null
                                     deleteFolder = it
+                                },
+                                onLock = {
+                                    folderMenuFor = null
+                                    setPinFolder = it
+                                },
+                                onRemoveLock = {
+                                    folderMenuFor = null
+                                    removeLockFolder = it
                                 }
                             )
                         }
@@ -290,7 +341,15 @@ fun HomeScreen(
                             DocumentRow(
                                 document = doc,
                                 menuOpen = menuFor == doc.id,
-                                onOpen = { onOpen(doc.id) },
+                                onOpen = {
+                                    if (doc.isLocked &&
+                                        !unlockedDocumentIds.contains(doc.id)
+                                    ) {
+                                        unlockDoc = doc
+                                    } else {
+                                        onOpen(doc.id)
+                                    }
+                                },
                                 onMenu = { menuFor = doc.id },
                                 onDismissMenu = { menuFor = null },
                                 onRename = {
@@ -311,6 +370,61 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    unlockDoc?.let { doc ->
+        UnlockDialog(
+            title = "Unlock document",
+            ownerId = doc.id,
+            passwordHash = doc.passwordHash,
+            onUnlock = {
+                onUnlockDocument(doc.id)
+                unlockDoc = null
+                onOpen(doc.id)
+            },
+            onDismiss = { unlockDoc = null }
+        )
+    }
+    unlockFolder?.let { folder ->
+        UnlockDialog(
+            title = "Unlock folder",
+            ownerId = folder.id,
+            passwordHash = folder.passwordHash,
+            onUnlock = {
+                onUnlockFolder(folder.id)
+                unlockFolder = null
+                selectedFolderId = folder.id
+            },
+            onDismiss = { unlockFolder = null }
+        )
+    }
+    setPinFolder?.let { folder ->
+        SetPinDialog(
+            title = "Lock folder",
+            onSave = { pin ->
+                onSetFolderLock(folder.id, pin)
+                setPinFolder = null
+            },
+            onDismiss = { setPinFolder = null }
+        )
+    }
+    removeLockFolder?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { removeLockFolder = null },
+            title = { Text("Remove lock?") },
+            text = { Text("“${folder.name}” will no longer need a PIN to open.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSetFolderLock(folder.id, null)
+                        removeLockFolder = null
+                    }
+                ) { Text("Remove lock") }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeLockFolder = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (folderDialog) {
@@ -662,7 +776,9 @@ private fun FolderStrip(
     onMenu: (Folder) -> Unit,
     onDismissMenu: () -> Unit,
     onRename: (Folder) -> Unit,
-    onDelete: (Folder) -> Unit
+    onDelete: (Folder) -> Unit,
+    onLock: (Folder) -> Unit,
+    onRemoveLock: (Folder) -> Unit
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -678,7 +794,9 @@ private fun FolderStrip(
                 onMenu = { onMenu(folder) },
                 onDismissMenu = onDismissMenu,
                 onRename = { onRename(folder) },
-                onDelete = { onDelete(folder) }
+                onDelete = { onDelete(folder) },
+                onLock = { onLock(folder) },
+                onRemoveLock = { onRemoveLock(folder) }
             )
         }
     }
@@ -693,7 +811,9 @@ private fun FolderCard(
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onLock: () -> Unit,
+    onRemoveLock: () -> Unit
 ) {
     Box {
         Column(
@@ -719,14 +839,25 @@ private fun FolderCard(
                 modifier = Modifier.size(28.dp)
             )
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = folder.name,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (folder.isLocked) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = "Locked",
+                        tint = Muted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(
+                    text = folder.name,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         IconButton(
             onClick = onMenu,
@@ -744,6 +875,11 @@ private fun FolderCard(
         DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
             DropdownMenuItem(text = { Text("Rename") }, onClick = onRename)
             DropdownMenuItem(text = { Text("Delete") }, onClick = onDelete)
+            if (folder.isLocked) {
+                DropdownMenuItem(text = { Text("Remove lock") }, onClick = onRemoveLock)
+            } else {
+                DropdownMenuItem(text = { Text("Lock folder") }, onClick = onLock)
+            }
         }
     }
 }
@@ -1421,6 +1557,23 @@ private fun DocumentRow(
                     contentDescription = null,
                     modifier = Modifier.size(40.dp)
                 )
+            }
+            if (document.isLocked) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x99000000))
+                        .padding(5.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = "Locked",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             }
         }
         Spacer(Modifier.width(14.dp))

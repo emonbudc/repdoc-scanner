@@ -121,6 +121,8 @@ fun DocumentScreen(
     var selectedPage by remember(documentId) { mutableStateOf<Page?>(null) }
     var deletePageTarget by remember { mutableStateOf<Page?>(null) }
     var tagDialog by remember { mutableStateOf(false) }
+    var setPin by remember { mutableStateOf(false) }
+    var removeLock by remember { mutableStateOf(false) }
     val allTags = remember(documents) {
         documents.flatMap { it.tags }.distinct().sorted()
     }
@@ -277,6 +279,23 @@ fun DocumentScreen(
                                         tagDialog = true
                                     }
                                 )
+                                if (document.isLocked) {
+                                    DropdownMenuItem(
+                                        text = { Text("Remove lock") },
+                                        onClick = {
+                                            menuOpen = false
+                                            removeLock = true
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Lock document") },
+                                        onClick = {
+                                            menuOpen = false
+                                            setPin = true
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Rename") },
                                     onClick = {
@@ -539,6 +558,35 @@ fun DocumentScreen(
             },
             dismissButton = {
                 TextButton(onClick = { tagDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (setPin) {
+        SetPinDialog(
+            title = "Lock document",
+            onSave = { pin ->
+                viewModel.setDocumentLock(document.id, pin)
+                setPin = false
+            },
+            onDismiss = { setPin = false }
+        )
+    }
+    if (removeLock) {
+        AlertDialog(
+            onDismissRequest = { removeLock = false },
+            title = { Text("Remove lock?") },
+            text = { Text("“${document.name}” will no longer need a PIN to open.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setDocumentLock(document.id, null)
+                        removeLock = false
+                    }
+                ) { Text("Remove lock") }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeLock = false }) { Text("Cancel") }
             }
         )
     }

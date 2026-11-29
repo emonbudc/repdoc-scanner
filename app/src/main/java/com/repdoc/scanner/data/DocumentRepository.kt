@@ -299,6 +299,39 @@ class DocumentRepository(context: Context) {
 
     fun document(documentId: String): Document? = _documents.value.firstOrNull { it.id == documentId }
 
+    suspend fun setDocumentLock(documentId: String, hash: String?): Document? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val dir = File(root, documentId)
+                val current = readDocument(dir) ?: return@withLock null
+                val updated = current.copy(
+                    passwordHash = hash,
+                    isLocked = hash != null,
+                    updatedAt = System.currentTimeMillis()
+                )
+                writeDocument(dir, updated)
+                reloadLocked()
+                updated
+            }
+        }
+
+    suspend fun setFolderLock(folderId: String, hash: String?): Folder? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val folders = readFolders()
+                val index = folders.indexOfFirst { it.id == folderId }
+                if (index < 0) return@withLock null
+                val updated = folders[index].copy(
+                    passwordHash = hash,
+                    isLocked = hash != null
+                )
+                val next = folders.toMutableList().apply { set(index, updated) }
+                writeFolders(next)
+                _folders.value = next
+                updated
+            }
+        }
+
     suspend fun updateTags(documentId: String, tags: List<String>): Document? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -378,7 +411,10 @@ class DocumentRepository(context: Context) {
                         Folder(
                             id = json.getString("id"),
                             name = json.optString("name", "Folder"),
-                            createdAt = json.optLong("createdAt", 0L)
+                            createdAt = json.optLong("createdAt", 0L),
+                            passwordHash = json.optString("passwordHash")
+                                .takeIf { it.isNotBlank() },
+                            isLocked = json.optBoolean("isLocked", false)
                         )
                     )
                 }
@@ -394,6 +430,8 @@ class DocumentRepository(context: Context) {
                     .put("id", folder.id)
                     .put("name", folder.name)
                     .put("createdAt", folder.createdAt)
+                    .put("passwordHash", folder.passwordHash ?: "")
+                    .put("isLocked", folder.isLocked)
             )
         }
         writeTextAtomic(foldersFile, array.toString())
@@ -440,7 +478,9 @@ class DocumentRepository(context: Context) {
                             if (tag.isNotBlank()) add(tag)
                         }
                     }
-                }
+                },
+                passwordHash = json.optString("passwordHash").takeIf { it.isNotBlank() },
+                isLocked = json.optBoolean("isLocked", false)
             )
         }.getOrNull()
     }
@@ -464,6 +504,8 @@ class DocumentRepository(context: Context) {
             .put("updatedAt", doc.updatedAt)
             .put("folderId", doc.folderId ?: "")
             .put("tags", JSONArray(doc.tags))
+            .put("passwordHash", doc.passwordHash ?: "")
+            .put("isLocked", doc.isLocked)
             .put("pages", pages)
         writeTextAtomic(File(dir, "meta.json"), json.toString())
     }

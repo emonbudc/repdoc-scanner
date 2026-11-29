@@ -12,6 +12,7 @@ import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.data.DocumentRepository
 import com.repdoc.scanner.data.Folder
 import com.repdoc.scanner.data.SearchHit
+import com.repdoc.scanner.util.LockManager
 import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.NativeFilters
@@ -374,6 +375,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateTags(id: String, tags: List<String>) {
         viewModelScope.launch { repository.updateTags(id, tags) }
+    }
+
+    /** Session-only unlocks: cleared when the app process dies. */
+    var unlockedDocumentIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var unlockedFolderIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    fun unlockDocument(id: String) {
+        unlockedDocumentIds = unlockedDocumentIds + id
+    }
+
+    fun unlockFolder(id: String) {
+        unlockedFolderIds = unlockedFolderIds + id
+    }
+
+    fun setDocumentLock(id: String, pin: String?) {
+        viewModelScope.launch {
+            val hash = pin?.takeIf { it.isNotBlank() }?.let { LockManager.hashPin(id, it) }
+            repository.setDocumentLock(id, hash)
+            if (hash == null) unlockedDocumentIds = unlockedDocumentIds - id
+        }
+    }
+
+    fun setFolderLock(id: String, pin: String?) {
+        viewModelScope.launch {
+            val hash = pin?.takeIf { it.isNotBlank() }?.let { LockManager.hashPin(id, it) }
+            repository.setFolderLock(id, hash)
+            if (hash == null) unlockedFolderIds = unlockedFolderIds - id
+        }
     }
 
     fun resetPending() {

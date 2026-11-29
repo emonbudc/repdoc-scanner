@@ -268,7 +268,12 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             batchDefaultFilter = viewModel.batchDefaultFilter,
             onBatchDefaultFilterChange = viewModel::updateBatchDefaultFilter,
             selectedTag = viewModel.selectedTag,
-            onSelectTag = { viewModel.selectedTag = it }
+            onSelectTag = { viewModel.selectedTag = it },
+            unlockedDocumentIds = viewModel.unlockedDocumentIds,
+            unlockedFolderIds = viewModel.unlockedFolderIds,
+            onUnlockDocument = viewModel::unlockDocument,
+            onUnlockFolder = viewModel::unlockFolder,
+            onSetFolderLock = viewModel::setFolderLock
         )
 
         Screen.Camera -> CameraScreen(
