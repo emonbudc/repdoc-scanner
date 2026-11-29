@@ -111,8 +111,6 @@ fun OcrScreen(
     var translateStatus by remember { mutableStateOf<String?>(null) }
     var translateSource by remember { mutableStateOf(TranslateTarget.BANGLA) }
     var translateTarget by remember { mutableStateOf(TranslateTarget.ENGLISH) }
-    var translateSourceMenu by remember { mutableStateOf(false) }
-    var translateTargetMenu by remember { mutableStateOf(false) }
     var translateSourcePicked by remember { mutableStateOf(false) }
     // Formula mode (phase 3, 4.8): single-block PSM + English, best effort.
     var formulaMode by remember { mutableStateOf(false) }

@@ -504,23 +504,21 @@ private suspend fun prepareBitmap(context: Context, bitmap: Bitmap): Bitmap =
 /** One half of an open-spread photo: detect that half's page, crop it, clean it. */
 private suspend fun prepareSpreadHalf(context: Context, bitmap: Bitmap, left: Boolean): Bitmap =
     withContext(Dispatchers.IO) {
-        runCatching {
+        val half = runCatching {
             val detection = AutoCrop.detectHalf(context, bitmap, left)
-            val half = if (detection != null) {
+            if (detection != null) {
                 AutoCrop.crop(bitmap, detection.corners)
             } else {
                 val halfWidth = bitmap.width / 2
                 val x = if (left) 0 else halfWidth
                 Bitmap.createBitmap(bitmap, x, 0, halfWidth, bitmap.height)
             }
-            ImageProcessor.cleanCardImage(half)
-        }.getOrDefault(
-            run {
-                val halfWidth = bitmap.width / 2
-                val x = if (left) 0 else halfWidth
-                Bitmap.createBitmap(bitmap, x, 0, halfWidth, bitmap.height)
-            }
-        )
+        }.getOrElse {
+            val halfWidth = bitmap.width / 2
+            val x = if (left) 0 else halfWidth
+            Bitmap.createBitmap(bitmap, x, 0, halfWidth, bitmap.height)
+        }
+        ImageProcessor.cleanCardImage(half)
     }
 
 /** Two passport pages side by side on one white A4 landscape page (3508×2480). */
