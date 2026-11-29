@@ -67,7 +67,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.repdoc.scanner.R
+import com.repdoc.scanner.util.DocxExporter
 import com.repdoc.scanner.util.ExportUtils
+import com.repdoc.scanner.util.OcrEngine
+import com.repdoc.scanner.util.OcrLanguage
 import com.repdoc.scanner.util.PdfImporter
 import com.repdoc.scanner.util.PdfTools
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +91,8 @@ enum class PdfToolType(
     REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder),
     SPLIT("Split PDF", "Extract selected pages", R.drawable.ic_pdf_split),
     COMPRESS("Compress PDF", "Make the file smaller", R.drawable.ic_pdf_compress),
-    WATERMARK("Watermark PDF", "Add text to every page", R.drawable.ic_pdf_watermark)
+    WATERMARK("Watermark PDF", "Add text to every page", R.drawable.ic_pdf_watermark),
+    PDF_TO_WORD("PDF to Word", "OCR pages into a .docx", R.drawable.ic_word)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,6 +142,7 @@ fun PdfToolsScreen(
                     PdfToolType.TO_IMAGE -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.REORDER -> PdfImporter.import(context, uri, 100, 1400)
                     PdfToolType.SPLIT -> PdfImporter.import(context, uri, 100, 2200)
+                    PdfToolType.PDF_TO_WORD -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.COMPRESS -> emptyList()
                     PdfToolType.WATERMARK -> emptyList()
                     PdfToolType.MERGE -> emptyList()
@@ -307,6 +312,44 @@ fun PdfToolsScreen(
         }
     }
 
+    /** OCRs every rendered page (Bangla + English) and writes one .docx. */
+    fun saveAsWord() {
+        scope.launch {
+            busy = true
+            status = "Reading text from ${pages.size} pages…"
+            val texts = withContext(Dispatchers.IO) {
+                pages.map { page ->
+                    runCatching {
+                        OcrEngine.recognize(context, page, OcrLanguage.BANGLA_ENGLISH)
+                    }.getOrDefault("")
+                }
+            }
+            val temp = File(context.cacheDir, "pdf_word_${System.currentTimeMillis()}.docx")
+            val ok = withContext(Dispatchers.IO) {
+                DocxExporter.export(texts, temp)
+            }
+            if (ok) {
+                val name = "${sourceName}.docx"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(
+                        context,
+                        temp,
+                        name,
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    )
+                }
+                val nonEmpty = texts.count { it.isNotBlank() }
+                status = if (saved != null) {
+                    "Saved $name to Downloads ($nonEmpty of ${texts.size} pages had text)"
+                } else "Could not save Word file"
+            } else {
+                status = "Could not create Word file"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
     fun saveWatermark() {
         scope.launch {
             busy = true
@@ -338,6 +381,7 @@ fun PdfToolsScreen(
         PdfToolType.SPLIT -> selectedPages.isNotEmpty()
         PdfToolType.COMPRESS -> uris.isNotEmpty()
         PdfToolType.WATERMARK -> uris.isNotEmpty() && watermarkText.isNotBlank()
+        PdfToolType.PDF_TO_WORD -> pages.isNotEmpty()
     }
     val actionLabel = when (tool) {
         PdfToolType.TO_IMAGE -> "Save ${pages.size} images"
@@ -346,6 +390,7 @@ fun PdfToolsScreen(
         PdfToolType.SPLIT -> "Save ${selectedPages.size} pages as PDF"
         PdfToolType.COMPRESS -> "Compress PDF"
         PdfToolType.WATERMARK -> "Add watermark"
+        PdfToolType.PDF_TO_WORD -> "Save as Word (.docx)"
     }
 
     Scaffold(
@@ -390,6 +435,7 @@ fun PdfToolsScreen(
                                 PdfToolType.SPLIT -> saveSplit()
                                 PdfToolType.COMPRESS -> compressPdf()
                                 PdfToolType.WATERMARK -> saveWatermark()
+                                PdfToolType.PDF_TO_WORD -> saveAsWord()
                             }
                         },
                         enabled = canSave && !busy,

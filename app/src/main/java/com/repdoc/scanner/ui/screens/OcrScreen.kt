@@ -58,13 +58,16 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.repdoc.scanner.AppViewModel
+import com.repdoc.scanner.util.DocxExporter
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.OcrLanguage
+import com.repdoc.scanner.util.XlsxExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private val Brand = Color(0xFF00B796)
 
@@ -393,6 +396,77 @@ fun OcrScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Export TXT")
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                // Word / Excel export for this page's OCR text.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val safeName = (document?.name ?: "Document")
+                                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                                    .ifBlank { "Document" }
+                                val temp = withContext(Dispatchers.IO) {
+                                    File(context.cacheDir, "page_${System.currentTimeMillis()}.docx")
+                                        .also { DocxExporter.exportText(text, it) }
+                                }
+                                val uri = withContext(Dispatchers.IO) {
+                                    ExportUtils.saveToDownloads(
+                                        context,
+                                        temp,
+                                        "$safeName.docx",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                    )
+                                }
+                                temp.delete()
+                                Toast.makeText(
+                                    context,
+                                    if (uri != null) "Saved $safeName.docx to Downloads"
+                                    else "Could not save Word file",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        enabled = text.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Export Word")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val safeName = (document?.name ?: "Document")
+                                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                                    .ifBlank { "Document" }
+                                val temp = withContext(Dispatchers.IO) {
+                                    File(context.cacheDir, "page_${System.currentTimeMillis()}.xlsx")
+                                        .also { XlsxExporter.export(text, it) }
+                                }
+                                val uri = withContext(Dispatchers.IO) {
+                                    ExportUtils.saveToDownloads(
+                                        context,
+                                        temp,
+                                        "$safeName.xlsx",
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    )
+                                }
+                                temp.delete()
+                                Toast.makeText(
+                                    context,
+                                    if (uri != null) "Saved $safeName.xlsx to Downloads"
+                                    else "Could not save Excel file",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        enabled = text.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Export Excel")
                     }
                 }
             }
