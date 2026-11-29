@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -69,6 +70,8 @@ import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.OcrLanguage
+import com.repdoc.scanner.util.TranslateEngine
+import com.repdoc.scanner.util.TranslateTarget
 import com.repdoc.scanner.util.XlsxExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -76,6 +79,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private val Brand = Color(0xFF00B796)
+private val Muted = Color(0xFF9C9C9C)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,6 +105,16 @@ fun OcrScreen(
     var autoStarted by remember(pageId) { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var editedText by remember { mutableStateOf("") }
+    // Translation tab (phase 3, 4.3): on-device ML Kit Translate.
+    var showTranslation by remember { mutableStateOf(false) }
+    var translatedText by remember { mutableStateOf("") }
+    var translating by remember { mutableStateOf(false) }
+    var translateStatus by remember { mutableStateOf<String?>(null) }
+    var translateSource by remember { mutableStateOf(TranslateTarget.BANGLA) }
+    var translateTarget by remember { mutableStateOf(TranslateTarget.ENGLISH) }
+    var translateSourcePicked by remember { mutableStateOf(false) }
+    // Formula mode (phase 3, 4.8): single-block PSM + English, best effort.
+    var formulaMode by remember { mutableStateOf(false) }
     val batchRunning = viewModel.batchOcrRunning
     val batchProgress = viewModel.batchOcrProgress
     val pageCount = document?.pages?.size ?: 0
@@ -117,7 +131,16 @@ fun OcrScreen(
         recognizing = true
         scope.launch {
             val result = runCatching {
-                OcrEngine.recognize(context, image, language)
+                if (formulaMode) {
+                    OcrEngine.recognize(
+                        context,
+                        image,
+                        OcrLanguage.ENGLISH,
+                        pageSegMode = com.googlecode.tesseract.android.TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
+                    )
+                } else {
+                    OcrEngine.recognize(context, image, language)
+                }
             }.getOrDefault("")
             recognizing = false
             if (result.isNotBlank()) {
@@ -131,6 +154,41 @@ fun OcrScreen(
         if (autoRun && !autoStarted && bitmap != null && text.isBlank()) {
             autoStarted = true
             recognize()
+        }
+    }
+
+    fun translate() {
+        if (text.isBlank() || translating) return
+        // First time: guess the source language from the OCR language.
+        val source = if (translateSourcePicked) {
+            translateSource
+        } else {
+            when (language) {
+                OcrLanguage.BANGLA, OcrLanguage.BANGLA_ENGLISH -> TranslateTarget.BANGLA
+                OcrLanguage.ENGLISH -> TranslateTarget.ENGLISH
+                OcrLanguage.HINDI, OcrLanguage.HINDI_ENGLISH -> TranslateTarget.HINDI
+                OcrLanguage.ARABIC -> TranslateTarget.ARABIC
+                OcrLanguage.URDU -> TranslateTarget.URDU
+                // ML Kit Translate has no Nepali model — fall back to English
+                // as the source guess; the user can pick another source.
+                OcrLanguage.NEPALI -> TranslateTarget.ENGLISH
+            }.also { translateSource = it }
+        }
+        translating = true
+        translateStatus = "মডেল যাচাই করা হচ্ছে…"
+        scope.launch {
+            val result = TranslateEngine.translate(
+                text,
+                source.code,
+                translateTarget.code
+            ) { status -> translateStatus = status }
+            translating = false
+            result.onSuccess {
+                translatedText = it
+                translateStatus = null
+            }.onFailure {
+                translateStatus = it.message ?: "অনুবাদ করা যায়নি"
+            }
         }
     }
 
@@ -162,6 +220,14 @@ fun OcrScreen(
                                 )
                             }
                         }
+                    }
+                    // Formula mode toggle (phase 3, 4.8): single-block + English.
+                    TextButton(onClick = { formulaMode = !formulaMode }) {
+                        Text(
+                            "ƒx",
+                            color = if (formulaMode) Brand else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     IconButton(
                         onClick = { recognize() },
@@ -227,6 +293,28 @@ fun OcrScreen(
                         )
                     }
                 }
+            }
+            // Text / Translation tabs (translation needs recognized text).
+            if (text.isNotBlank() && !editing) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TranslateTabButton("মূল লেখা", !showTranslation) { showTranslation = false }
+                    TranslateTabButton("অনুবাদ", showTranslation) { showTranslation = true }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (formulaMode && text.isNotBlank()) {
+                Text(
+                    "সূত্র মোড: পাতাটা একটাই ব্লক হিসেবে পড়া হয় — জটিল সূত্রে ভুল হতে পারে।",
+                    fontSize = 12.sp,
+                    color = Muted,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+                Spacer(Modifier.height(8.dp))
             }
             if (recognizing) {
                 Box(
@@ -297,6 +385,20 @@ fun OcrScreen(
                         Text("Cancel")
                     }
                 }
+            } else if (showTranslation) {
+                TranslationSection(
+                    source = translateSource,
+                    target = translateTarget,
+                    translatedText = translatedText,
+                    translating = translating,
+                    status = translateStatus,
+                    onSourceChange = {
+                        translateSource = it
+                        translateSourcePicked = true
+                    },
+                    onTargetChange = { translateTarget = it },
+                    onTranslate = { translate() }
+                )
             } else {
                 SelectionContainer {
                     Text(
@@ -574,4 +676,164 @@ private fun formatAmount(amount: Double, currency: String?): String {
         "%,.2f".format(amount)
     }
     return if (currency.isNullOrBlank()) text else "$currency $text"
+}
+
+/** Small pill tab used for the Text / Translation switch. */
+@Composable
+private fun TranslateTabButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Text(
+        text = label,
+        fontSize = 13.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) Brand
+                else MaterialTheme.colorScheme.surface
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+}
+
+/**
+ * Translation tab content (phase 3, 4.3): source/target pickers, a Translate
+ * button, download/translation progress, and the translated text with
+ * copy/share. The model downloads on first use; without Play Services the
+ * engine reports a friendly error instead of crashing.
+ */
+@Composable
+private fun TranslationSection(
+    source: TranslateTarget,
+    target: TranslateTarget,
+    translatedText: String,
+    translating: Boolean,
+    status: String?,
+    onSourceChange: (TranslateTarget) -> Unit,
+    onTargetChange: (TranslateTarget) -> Unit,
+    onTranslate: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var sourceMenu by remember { mutableStateOf(false) }
+    var targetMenu by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box {
+                OutlinedButton(onClick = { sourceMenu = true }) {
+                    Text(source.label)
+                }
+                DropdownMenu(
+                    expanded = sourceMenu,
+                    onDismissRequest = { sourceMenu = false }
+                ) {
+                    TranslateTarget.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                onSourceChange(option)
+                                sourceMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+            Text("→", fontSize = 16.sp, color = Muted)
+            Box {
+                OutlinedButton(onClick = { targetMenu = true }) {
+                    Text(target.label)
+                }
+                DropdownMenu(
+                    expanded = targetMenu,
+                    onDismissRequest = { targetMenu = false }
+                ) {
+                    TranslateTarget.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                onTargetChange(option)
+                                targetMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        Button(
+            onClick = onTranslate,
+            enabled = !translating,
+            colors = ButtonDefaults.buttonColors(containerColor = Brand)
+        ) {
+            Text("অনুবাদ করো")
+        }
+        if (translating) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = Brand,
+                    strokeWidth = 2.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    status ?: "অনুবাদ করা হচ্ছে…",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else if (status != null) {
+            Text(
+                status,
+                fontSize = 13.sp,
+                color = Color(0xFFD34A4A)
+            )
+        }
+        if (translatedText.isNotBlank()) {
+            SelectionContainer {
+                Text(
+                    text = translatedText,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { clipboard.setText(AnnotatedString(translatedText)) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Copy translation")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, translatedText)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Share translation"))
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Share")
+                }
+            }
+        } else if (!translating && status == null) {
+            Text(
+                "প্রথমবার মডেল ডাউনলোড করতে ইন্টারনেট লাগবে; এরপর অফলাইনেও চলবে।",
+                fontSize = 12.sp,
+                color = Muted
+            )
+        }
+    }
 }

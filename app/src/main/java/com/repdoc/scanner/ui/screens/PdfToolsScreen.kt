@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.repdoc.scanner.R
 import com.repdoc.scanner.util.DocxExporter
 import com.repdoc.scanner.util.ExportUtils
+import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.OcrLanguage
 import com.repdoc.scanner.util.PdfImporter
@@ -90,6 +91,7 @@ enum class PdfToolType(
     MERGE("Merge PDFs", "Combine PDFs into one file", R.drawable.ic_pdf_merge),
     REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder),
     SPLIT("Split PDF", "Extract selected pages", R.drawable.ic_pdf_split),
+    BOOK_SPLIT("Split book PDF", "Split each spread into two pages", R.drawable.ic_book),
     COMPRESS("Compress PDF", "Make the file smaller", R.drawable.ic_pdf_compress),
     WATERMARK("Watermark PDF", "Add text to every page", R.drawable.ic_pdf_watermark),
     PDF_TO_WORD("PDF to Word", "OCR pages into a .docx", R.drawable.ic_word)
@@ -142,6 +144,7 @@ fun PdfToolsScreen(
                     PdfToolType.TO_IMAGE -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.REORDER -> PdfImporter.import(context, uri, 100, 1400)
                     PdfToolType.SPLIT -> PdfImporter.import(context, uri, 100, 2200)
+                    PdfToolType.BOOK_SPLIT -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.PDF_TO_WORD -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.COMPRESS -> emptyList()
                     PdfToolType.WATERMARK -> emptyList()
@@ -283,6 +286,47 @@ fun PdfToolsScreen(
         }
     }
 
+    /** Splits every spread page of a book PDF into two pages and writes a
+     *  new PDF with twice the pages. Pages that do not split stay whole. */
+    fun saveBookSplit() {
+        scope.launch {
+            busy = true
+            val temp = File(context.cacheDir, "book_split_${System.currentTimeMillis()}.pdf")
+            val created = withContext(Dispatchers.IO) {
+                val splitPages = ArrayList<Bitmap>()
+                val createdHalves = ArrayList<Bitmap>()
+                try {
+                    for (page in pages) {
+                        val pair = ImageProcessor.splitBookPage(page)
+                        if (pair != null) {
+                            splitPages.add(pair.first)
+                            splitPages.add(pair.second)
+                            createdHalves.add(pair.first)
+                            createdHalves.add(pair.second)
+                        } else {
+                            splitPages.add(page)
+                        }
+                    }
+                    PdfTools.createPdf(splitPages, temp)
+                } finally {
+                    createdHalves.forEach { it.recycle() }
+                }
+            }
+            if (created) {
+                val name = "${sourceName}_book_split.pdf"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(context, temp, name, "application/pdf")
+                }
+                status = if (saved != null) "Book PDF split and saved to Downloads"
+                else "Could not save PDF"
+            } else {
+                status = "Could not split this book PDF"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
     fun compressPdf() {
         scope.launch {
             busy = true
@@ -379,6 +423,7 @@ fun PdfToolsScreen(
         PdfToolType.MERGE -> uris.isNotEmpty()
         PdfToolType.REORDER -> pages.isNotEmpty()
         PdfToolType.SPLIT -> selectedPages.isNotEmpty()
+        PdfToolType.BOOK_SPLIT -> pages.isNotEmpty()
         PdfToolType.COMPRESS -> uris.isNotEmpty()
         PdfToolType.WATERMARK -> uris.isNotEmpty() && watermarkText.isNotBlank()
         PdfToolType.PDF_TO_WORD -> pages.isNotEmpty()
@@ -388,6 +433,7 @@ fun PdfToolsScreen(
         PdfToolType.MERGE -> "Merge ${uris.size} PDFs"
         PdfToolType.REORDER -> "Save reordered PDF"
         PdfToolType.SPLIT -> "Save ${selectedPages.size} pages as PDF"
+        PdfToolType.BOOK_SPLIT -> "Split book PDF (${pages.size} → ${pages.size * 2} pages)"
         PdfToolType.COMPRESS -> "Compress PDF"
         PdfToolType.WATERMARK -> "Add watermark"
         PdfToolType.PDF_TO_WORD -> "Save as Word (.docx)"
@@ -433,6 +479,7 @@ fun PdfToolsScreen(
                                 PdfToolType.MERGE -> mergePdfs()
                                 PdfToolType.REORDER -> saveReordered()
                                 PdfToolType.SPLIT -> saveSplit()
+                                PdfToolType.BOOK_SPLIT -> saveBookSplit()
                                 PdfToolType.COMPRESS -> compressPdf()
                                 PdfToolType.WATERMARK -> saveWatermark()
                                 PdfToolType.PDF_TO_WORD -> saveAsWord()
@@ -477,6 +524,9 @@ fun PdfToolsScreen(
                             selectedPages + index
                         }
                     }
+                )
+                tool == PdfToolType.BOOK_SPLIT && pages.isNotEmpty() -> BookSplitContent(
+                    pages = pages
                 )
                 tool == PdfToolType.COMPRESS && uris.isNotEmpty() -> CompressContent(
                     originalSize = originalSize,
@@ -643,6 +693,21 @@ private fun CompressContent(
             fontSize = 12.sp,
             color = Muted
         )
+    }
+}
+
+/** Book split: every spread page becomes two pages in the new PDF. */
+@Composable
+private fun BookSplitContent(pages: List<Bitmap>) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "Each spread is split at the fold — ${pages.size} pages become " +
+                "${pages.size * 2}. Pages that do not split stay whole.",
+            fontSize = 12.sp,
+            color = Muted,
+            modifier = Modifier.padding(16.dp)
+        )
+        ImageGrid(pages)
     }
 }
 

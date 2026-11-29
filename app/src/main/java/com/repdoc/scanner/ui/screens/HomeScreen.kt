@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.CreditCard
@@ -47,6 +48,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -123,9 +125,12 @@ fun HomeScreen(
     onMoveDocument: (String, String?) -> Unit,
     onSearch: (String, String?, String?) -> List<SearchHit>,
     onIdCard: () -> Unit,
+    onPassport: () -> Unit,
     onQr: () -> Unit,
+    onOffice: () -> Unit,
     onReceiptScan: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
+    backgroundProgress: Pair<Int, Int>? = null,
     autoSave: Boolean,
     onAutoSaveChange: (Boolean) -> Unit,
     batchAutoBorder: Boolean,
@@ -226,6 +231,27 @@ fun HomeScreen(
                         onClear = { selectedDocIds = emptySet() }
                     )
                 }
+                // Background batch progress (phase 3, 4.5).
+                if (backgroundProgress != null) {
+                    val (done, total) = backgroundProgress
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            "ব্যাকগ্রাউন্ডে প্রসেস হচ্ছে — $done/$total",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { done.toFloat() / total.coerceAtLeast(1) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         },
         bottomBar = {
@@ -252,6 +278,7 @@ fun HomeScreen(
                     onQr = onQr,
                     onStitch = onImportImage,
                     onReceipt = onReceiptScan,
+                    onOffice = onOffice,
                     onFiles = { selectedTabName = HomeTab.FILES.name }
                 )
                 selectedTab == HomeTab.ME -> MeContent(
@@ -281,7 +308,7 @@ fun HomeScreen(
                 )
                 documents.isEmpty() && folders.isEmpty() -> Column(Modifier.fillMaxSize()) {
                     if (selectedTab == HomeTab.HOME) {
-                        HomeTools(onIdCard = onIdCard, onPdfTool = onPdfTool)
+                        HomeTools(onIdCard = onIdCard, onPassport = onPassport, onPdfTool = onPdfTool)
                     }
                     EmptyHome(
                         modifier = Modifier
@@ -292,7 +319,7 @@ fun HomeScreen(
                 }
                 filtered.isEmpty() && selectedFolder == null -> Column(Modifier.fillMaxSize()) {
                     if (selectedTab == HomeTab.HOME) {
-                        HomeTools(onIdCard = onIdCard, onPdfTool = onPdfTool)
+                        HomeTools(onIdCard = onIdCard, onPassport = onPassport, onPdfTool = onPdfTool)
                     }
                     EmptyHome(
                         modifier = Modifier
@@ -304,7 +331,7 @@ fun HomeScreen(
                 else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                     if (selectedTab == HomeTab.HOME) {
                         item(key = "home_tools") {
-                            HomeTools(onIdCard = onIdCard, onPdfTool = onPdfTool)
+                            HomeTools(onIdCard = onIdCard, onPassport = onPassport, onPdfTool = onPdfTool)
                         }
                     }
                     if (folders.isNotEmpty() && selectedFolder == null) {
@@ -1069,6 +1096,7 @@ private fun HomeBottomBar(
 @Composable
 private fun HomeTools(
     onIdCard: () -> Unit,
+    onPassport: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit
 ) {
     Column(
@@ -1109,6 +1137,46 @@ private fun HomeTools(
                 )
                 Text(
                     "Scan or import front and back",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text("›", fontSize = 22.sp, color = Muted)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                .clickable(onClick = onPassport)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.Book,
+                    contentDescription = null,
+                    tint = Brand,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Passport",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "Scan both pages of an open passport",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1173,6 +1241,7 @@ private fun ToolsContent(
     onQr: () -> Unit,
     onStitch: () -> Unit,
     onReceipt: () -> Unit,
+    onOffice: () -> Unit,
     onFiles: () -> Unit
 ) {
     Column(
@@ -1233,6 +1302,16 @@ private fun ToolsContent(
                 subtitle = "Scan a receipt, read its total",
                 icon = R.drawable.ic_receipt,
                 onClick = onReceipt,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolCard(
+                title = "Office",
+                subtitle = "Open Word, Excel or PPT",
+                icon = R.drawable.ic_word,
+                onClick = onOffice,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.weight(1f))

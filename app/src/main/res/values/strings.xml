@@ -31,4 +31,7 @@
     <string name="pages">pages</string>
     <string name="ocr_empty">No text recognized yet.</string>
     <string name="processing">Processing…</string>
+    <string name="shortcut_scan_long">Scan a document</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_search_long">Search documents</string>
 </resources>

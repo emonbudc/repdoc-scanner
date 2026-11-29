@@ -1,8 +1,11 @@
 package com.repdoc.scanner.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,13 +18,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
 import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.ui.screens.CameraScreen
-import com.repdoc.scanner.ui.screens.CaptureMode
+import com.repdoc.scanner.ui.screens.ScanMode
 import com.repdoc.scanner.ui.screens.CropScreen
 import com.repdoc.scanner.ui.screens.DocumentScreen
 import com.repdoc.scanner.ui.screens.FilterScreen
@@ -29,18 +36,23 @@ import com.repdoc.scanner.ui.screens.GalleryScreen
 import com.repdoc.scanner.ui.screens.HomeScreen
 import com.repdoc.scanner.ui.screens.IdCardScreen
 import com.repdoc.scanner.ui.screens.OcrScreen
+import com.repdoc.scanner.ui.screens.OfficeViewerScreen
 import com.repdoc.scanner.ui.screens.PageViewerScreen
+import com.repdoc.scanner.ui.screens.PassportScreen
 import com.repdoc.scanner.ui.screens.PdfToolType
 import com.repdoc.scanner.ui.screens.PdfToolsScreen
 import com.repdoc.scanner.ui.screens.QrScreen
+import com.repdoc.scanner.ui.widget.RepdocWidgetProvider
 import com.repdoc.scanner.util.ExportUtils
 import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.PdfExporter
 import com.repdoc.scanner.util.PdfImporter
 import com.repdoc.scanner.util.Stitcher
+import com.repdoc.scanner.worker.BatchScanWorker
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -52,8 +64,10 @@ sealed interface Screen {
     data object Crop : Screen
     data object Filter : Screen
     data object IdCard : Screen
+    data object Passport : Screen
     data object Gallery : Screen
     data object Qr : Screen
+    data class OfficeViewer(val uri: Uri, val name: String) : Screen
     data class PdfTools(val tool: PdfToolType) : Screen
     data class Document(val id: String) : Screen
     data class PageViewer(val documentId: String, val pageId: String) : Screen
@@ -61,14 +75,101 @@ sealed interface Screen {
 }
 
 @Composable
-fun RepdocApp(viewModel: AppViewModel = viewModel()) {
+fun RepdocApp(
+    viewModel: AppViewModel = viewModel(),
+    startTarget: String? = null,
+    startDocId: String? = null,
+    startNonce: Int = 0
+) {
     val context = LocalContext.current
     val documents by viewModel.documents.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    var cameraMode by remember { mutableStateOf(CaptureMode.SINGLE) }
+    var cameraMode by remember { mutableStateOf(ScanMode.DOCUMENT) }
     var importExportType by remember { mutableStateOf<ImportExportType?>(null) }
     val scope = rememberCoroutineScope()
+
+    // Widget / shortcut deep links (phase 3, 4.4): open the requested screen.
+    // startNonce bumps on every new intent so a repeated tap still navigates.
+    LaunchedEffect(startNonce) {
+        when (startTarget) {
+            RepdocWidgetProvider.TARGET_SCAN -> {
+                cameraMode = ScanMode.DOCUMENT
+                viewModel.beginNewPage()
+                viewModel.activeDocumentId = null
+                screen = Screen.Camera
+            }
+            RepdocWidgetProvider.TARGET_QR -> screen = Screen.Qr
+            RepdocWidgetProvider.TARGET_DOC -> {
+                val id = startDocId
+                if (id != null) {
+                    viewModel.activeDocumentId = id
+                    screen = Screen.Document(id)
+                }
+            }
+            RepdocWidgetProvider.TARGET_SEARCH -> screen = Screen.Home
+        }
+    }
+
+    // Keep the widget's recent-document slot fresh.
+    LaunchedEffect(documents) {
+        val recent = documents.maxByOrNull { it.updatedAt }
+        RepdocWidgetProvider.updateRecent(context, recent?.name, recent?.id)
+    }
+
+    // Background batch progress (phase 3, 4.5): poll WorkManager.
+    var backgroundProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(Unit) {
+        val workManager = WorkManager.getInstance(context)
+        while (true) {
+            val infos = withContext(Dispatchers.IO) {
+                runCatching { workManager.getWorkInfosByTag(BatchScanWorker.TAG).get() }
+                    .getOrNull()
+            }.orEmpty()
+            val running = infos.firstOrNull { !it.state.isFinished }
+            backgroundProgress = running?.let {
+                val done = it.progress.getInt(BatchScanWorker.KEY_DONE, 0)
+                val total = it.progress.getInt(BatchScanWorker.KEY_TOTAL, 0)
+                if (total > 0) done to total else null
+            }
+            delay(2000)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* work proceeds either way; only the notification is hidden */ }
+
+    /** Enqueues gallery images for background processing (phase 3, 4.5). */
+    fun enqueueBackgroundImport(uris: List<Uri>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val dataBuilder = androidx.work.Data.Builder()
+            .putStringArray(
+                BatchScanWorker.KEY_URIS,
+                uris.map { it.toString() }.toTypedArray()
+            )
+        viewModel.activeDocumentId?.let {
+            dataBuilder.putString(BatchScanWorker.KEY_DOCUMENT_ID, it)
+        }
+        val request = OneTimeWorkRequestBuilder<BatchScanWorker>()
+            .setInputData(dataBuilder.build())
+            .addTag(BatchScanWorker.TAG)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+        WorkManager.getInstance(context).enqueue(request)
+        Toast.makeText(
+            context,
+            "Background processing started — ${uris.size} images",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     fun goBack() {
         screen = when (val current = screen) {
@@ -80,8 +181,10 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             }
             Screen.Filter -> Screen.Crop
             Screen.IdCard -> Screen.Home
+            Screen.Passport -> Screen.Home
             Screen.Gallery -> currentDocumentScreen(viewModel)
             Screen.Qr -> Screen.Home
+            is Screen.OfficeViewer -> Screen.Home
             is Screen.PdfTools -> Screen.Home
             is Screen.Document -> Screen.Home
             is Screen.PageViewer -> Screen.Document(current.documentId)
@@ -181,10 +284,10 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 screen = Screen.Crop
             } else {
                 viewModel.resetPending()
-                if (cameraMode == CaptureMode.RECEIPT) {
+                if (cameraMode == ScanMode.RECEIPT) {
                     // Receipt mode: jump straight to OCR so the parsed
                     // total / date card shows up right away.
-                    cameraMode = CaptureMode.SINGLE
+                    cameraMode = ScanMode.DOCUMENT
                     val lastPage = doc.pages.lastOrNull()
                     screen = if (lastPage != null) {
                         Screen.Ocr(doc.id, lastPage.id, autoRun = true)
@@ -233,6 +336,26 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
         }
     }
 
+    // Office file picker (phase 3, 4.6): Word / Excel / PowerPoint.
+    val officeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val fileName = com.repdoc.scanner.util.PdfTools.displayName(context, uri)
+            screen = Screen.OfficeViewer(uri, fileName)
+        }
+    }
+
+    fun openOfficePicker() {
+        officeLauncher.launch(
+            arrayOf(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            )
+        )
+    }
+
     fun importPdf() {
         importExportType = null
         viewModel.beginNewPage()
@@ -255,13 +378,13 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 screen = Screen.Ocr(documentId, pageId, autoRun = true)
             },
             onScan = {
-                cameraMode = CaptureMode.SINGLE
+                cameraMode = ScanMode.DOCUMENT
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
             },
             onReceiptScan = {
-                cameraMode = CaptureMode.RECEIPT
+                cameraMode = ScanMode.RECEIPT
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
@@ -278,7 +401,13 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 viewModel.activeDocumentId = null
                 screen = Screen.IdCard
             },
+            onPassport = {
+                viewModel.beginNewPage()
+                viewModel.activeDocumentId = null
+                screen = Screen.Passport
+            },
             onQr = { screen = Screen.Qr },
+            onOffice = { openOfficePicker() },
             onPdfTool = { tool -> screen = Screen.PdfTools(tool) },
             onDelete = viewModel::delete,
             onExportPdfs = { ids ->
@@ -308,6 +437,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             onDeleteFolder = { id -> viewModel.deleteFolder(id) },
             onMoveDocument = { id, folderId -> viewModel.moveDocumentToFolder(id, folderId) },
             onSearch = { query, folderId, tag -> viewModel.search(query, folderId, tag) },
+            backgroundProgress = backgroundProgress,
             autoSave = viewModel.autoSave,
             onAutoSaveChange = viewModel::updateAutoSave,
             batchAutoBorder = viewModel.batchAutoBorder,
@@ -430,8 +560,18 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             }
         )
 
+        Screen.Passport -> PassportScreen(
+            onBack = { screen = Screen.Home },
+            onCreate = { combined ->
+                viewModel.pendingBitmap = combined
+                viewModel.selectedFilter = com.repdoc.scanner.util.DocumentFilter.ORIGINAL
+                saveCurrent(combined)
+            }
+        )
+
         Screen.Gallery -> GalleryScreen(
             onBack = { screen = currentDocumentScreen(viewModel) },
+            onBackground = { uris -> enqueueBackgroundImport(uris) },
             onStitch = { uris: List<Uri> ->
                 scope.launch {
                     val stitched = withContext(Dispatchers.IO) {
@@ -497,11 +637,17 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
         Screen.Qr -> QrScreen(
             onBack = { screen = Screen.Home },
             onScan = {
-                cameraMode = CaptureMode.QR
+                cameraMode = ScanMode.QR
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera
             }
+        )
+
+        is Screen.OfficeViewer -> OfficeViewerScreen(
+            name = current.name,
+            uri = current.uri,
+            onBack = { screen = Screen.Home }
         )
 
         is Screen.PdfTools -> PdfToolsScreen(
@@ -514,7 +660,7 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             viewModel = viewModel,
             onBack = { screen = Screen.Home },
             onAddPage = {
-                cameraMode = CaptureMode.SINGLE
+                cameraMode = ScanMode.DOCUMENT
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = current.id
                 screen = Screen.Camera

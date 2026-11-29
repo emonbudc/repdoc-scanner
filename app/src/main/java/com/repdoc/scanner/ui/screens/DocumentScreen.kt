@@ -90,6 +90,7 @@ import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.PdfExporter
 import com.repdoc.scanner.util.PdfSigner
+import com.repdoc.scanner.util.PptExporter
 import com.repdoc.scanner.util.PrintHelper
 import com.repdoc.scanner.util.SignatureStore
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,7 @@ fun DocumentScreen(
     var ocrBusy by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var exportingImages by remember { mutableStateOf(false) }
+    var exportingPpt by remember { mutableStateOf(false) }
     var selectedPage by remember(documentId) { mutableStateOf<Page?>(null) }
     var multiSelected by remember(documentId) { mutableStateOf<Set<String>>(emptySet()) }
     var filterMenuOpen by remember { mutableStateOf(false) }
@@ -292,6 +294,40 @@ fun DocumentScreen(
         }
     }
 
+    /** Slides export (phase 3, 4.7): one slide per page, saved as .pptx. */
+    fun exportPpt() {
+        if (exportingPpt) return
+        exportingPpt = true
+        scope.launch {
+            val safeName = document.name.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "Document" }
+            val temp = File(context.cacheDir, "${safeName}_${System.currentTimeMillis()}.pptx")
+            val ok = withContext(Dispatchers.IO) {
+                PptExporter.export(context, document, temp)
+            }
+            exportingPpt = false
+            if (!ok) {
+                Toast.makeText(context, "Could not create PPT file", Toast.LENGTH_SHORT).show()
+                temp.delete()
+                return@launch
+            }
+            val saved = withContext(Dispatchers.IO) {
+                ExportUtils.saveToDownloads(
+                    context,
+                    temp,
+                    "$safeName.pptx",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                )
+            }
+            temp.delete()
+            Toast.makeText(
+                context,
+                if (saved != null) "Saved $safeName.pptx to Downloads"
+                else "Could not save PPT file",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     fun runOcr() {
         if (ocrBusy || document.pages.isEmpty()) return
         ocrBusy = true
@@ -383,6 +419,13 @@ fun DocumentScreen(
                                     onClick = {
                                         menuOpen = false
                                         exportImages(seal = true)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export as PPT (.pptx)") },
+                                    onClick = {
+                                        menuOpen = false
+                                        exportPpt()
                                     }
                                 )
                                 DropdownMenuItem(

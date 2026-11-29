@@ -23,6 +23,29 @@ object AutoCrop {
         }
     }
 
+    /**
+     * Detects one page of an open two-page spread: runs the border detector
+     * on the left or right half of [bitmap] and shifts the found corners
+     * back into full-image coordinates, so the result can be cropped with
+     * [crop] like a normal detection. Used by the passport spread import.
+     */
+    fun detectHalf(context: Context, bitmap: Bitmap, left: Boolean): Detection? {
+        val halfWidth = bitmap.width / 2
+        if (halfWidth < 50 || bitmap.height < 50) return null
+        val x = if (left) 0 else halfWidth
+        val half = Bitmap.createBitmap(bitmap, x, 0, halfWidth, bitmap.height)
+        return try {
+            val detection = detect(context, half) ?: return null
+            val corners = detection.corners.map { PointF(it.x + x, it.y) }
+            val borders = detection.borders.copyOf().also { copy ->
+                for (i in copy.indices step 2) copy[i] += x
+            }
+            Detection(corners, borders)
+        } finally {
+            half.recycle()
+        }
+    }
+
     fun crop(bitmap: Bitmap, corners: List<PointF>): Bitmap {
         if (corners.size != 4) return bitmap
         val borders = corners.toBorders()
