@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -168,7 +169,9 @@ fun OcrScreen(
                 OcrLanguage.HINDI, OcrLanguage.HINDI_ENGLISH -> TranslateTarget.HINDI
                 OcrLanguage.ARABIC -> TranslateTarget.ARABIC
                 OcrLanguage.URDU -> TranslateTarget.URDU
-                OcrLanguage.NEPALI -> TranslateTarget.NEPALI
+                // ML Kit Translate has no Nepali model — fall back to English
+                // as the source guess; the user can pick another source.
+                OcrLanguage.NEPALI -> TranslateTarget.ENGLISH
             }.also { translateSource = it }
         }
         translating = true

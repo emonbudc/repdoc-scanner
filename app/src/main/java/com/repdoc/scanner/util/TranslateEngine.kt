@@ -9,15 +9,16 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-/** Target (and source) languages for on-device OCR translation. */
+/** Target (and source) languages for on-device OCR translation. Note: ML Kit
+ *  Translate has no Nepali model, so Nepali is not offered here. */
 enum class TranslateTarget(val code: String, val label: String) {
     ENGLISH(TranslateLanguage.ENGLISH, "English"),
     BANGLA(TranslateLanguage.BENGALI, "Bangla"),
     HINDI(TranslateLanguage.HINDI, "Hindi"),
     ARABIC(TranslateLanguage.ARABIC, "Arabic"),
-    URDU(TranslateLanguage.URDU, "Urdu"),
-    NEPALI(TranslateLanguage.NEPALI, "Nepali")
+    URDU(TranslateLanguage.URDU, "Urdu")
 }
 
 /**
@@ -75,7 +76,7 @@ object TranslateEngine {
             }
             if (!downloaded) {
                 onStatus?.invoke("অনুবাদের মডেল ডাউনলোড হচ্ছে…")
-                suspendCancellableCoroutine { continuation ->
+                suspendCancellableCoroutine<Unit> { continuation ->
                     client.downloadModelIfNeeded(DownloadConditions.Builder().build())
                         .addOnSuccessListener {
                             if (continuation.isActive) continuation.resume(Unit)
@@ -88,7 +89,7 @@ object TranslateEngine {
                 }
             }
             onStatus?.invoke("অনুবাদ করা হচ্ছে…")
-            suspendCancellableCoroutine { continuation ->
+            suspendCancellableCoroutine<String> { continuation ->
                 client.translate(text)
                     .addOnSuccessListener { result ->
                         if (continuation.isActive) continuation.resume(result)
