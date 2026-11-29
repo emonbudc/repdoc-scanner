@@ -1,7 +1,10 @@
 package com.repdoc.scanner.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.LocationManager
 import android.view.Surface
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,6 +60,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,9 +84,15 @@ import coil.compose.AsyncImage
 import com.repdoc.scanner.util.AutoCrop
 import com.repdoc.scanner.util.ImageProcessor
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Brand = Color(0xFF00B796)
 
@@ -119,12 +129,27 @@ fun CameraScreen(
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_OFF) }
     var capturing by remember { mutableStateOf(false) }
     var autoCapture by remember { mutableStateOf(false) }
+    var markCam by remember { mutableStateOf(false) }
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val scope = rememberCoroutineScope()
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var maxZoomRatio by remember { mutableFloatStateOf(1f) }
     var borderDetected by remember { mutableStateOf(false) }
     val capturedFiles = remember { mutableStateListOf<File>() }
     val autoCaptureState = rememberUpdatedState(autoCapture)
+    val markCamState = rememberUpdatedState(markCam)
     val capturingState = rememberUpdatedState(capturing)
     val modeState = rememberUpdatedState(mode)
     val onCapturedState = rememberUpdatedState(onCaptured)
@@ -135,6 +160,72 @@ fun CameraScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> hasPermission = granted }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasLocationPermission = results.values.any { it }
+        if (!hasLocationPermission) {
+            Toast.makeText(
+                context,
+                "Location permission denied — photos will have timestamp only",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    /** Last known location as a place name, or "lat, lon" — null when unavailable. */
+    fun currentLocationText(): String? {
+        if (!hasLocationPermission) return null
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return null
+        val location = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER
+        ).firstNotNullOfOrNull { provider ->
+            runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+        } ?: return null
+        val place = runCatching {
+            @Suppress("DEPRECATION")
+            Geocoder(context, Locale.getDefault())
+                .getFromLocation(location.latitude, location.longitude, 1)
+                ?.firstOrNull()
+                ?.let { address ->
+                    listOfNotNull(
+                        address.locality,
+                        address.subAdminArea,
+                        address.countryName
+                    ).firstOrNull()
+                }
+        }.getOrNull()
+        return place ?: "%.5f, %.5f".format(location.latitude, location.longitude)
+    }
+
+    /** Stamps date-time (+ location when available) onto [file] in place. */
+    fun applyMarkCam(file: File, onDone: () -> Unit) {
+        scope.launch(Dispatchers.Default) {
+            val timestamp = SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss",
+                Locale.getDefault()
+            ).format(Date())
+            val locationText = withContext(Dispatchers.IO) { currentLocationText() }
+            val marked = ImageProcessor.decodeFile(file.absolutePath)?.let { source ->
+                try {
+                    ImageProcessor.addTimestampOverlay(source, timestamp, locationText)
+                } finally {
+                    source.recycle()
+                }
+            }
+            if (marked != null) {
+                try {
+                    ImageProcessor.saveJpeg(marked, file, 94)
+                } finally {
+                    marked.recycle()
+                }
+            }
+            withContext(Dispatchers.Main) { onDone() }
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -185,9 +276,18 @@ fun CameraScreen(
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     capturing = false
-                    capturedFiles.add(file)
-                    if (modeState.value == CaptureMode.SINGLE) {
-                        onCapturedState.value(listOf(file.absolutePath))
+                    if (markCamState.value) {
+                        applyMarkCam(file) {
+                            capturedFiles.add(file)
+                            if (modeState.value == CaptureMode.SINGLE) {
+                                onCapturedState.value(listOf(file.absolutePath))
+                            }
+                        }
+                    } else {
+                        capturedFiles.add(file)
+                        if (modeState.value == CaptureMode.SINGLE) {
+                            onCapturedState.value(listOf(file.absolutePath))
+                        }
                     }
                 }
 
@@ -370,6 +470,28 @@ fun CameraScreen(
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (autoCapture) Brand.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.12f))
                     .clickable { autoCapture = !autoCapture }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "MarkCam",
+                color = if (markCam) Brand else Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (markCam) Brand.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.12f))
+                    .clickable {
+                        if (!markCam && !hasLocationPermission) {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                        markCam = !markCam
+                    }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
             Spacer(Modifier.weight(1f))
