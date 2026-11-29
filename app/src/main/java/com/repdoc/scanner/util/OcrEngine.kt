@@ -41,6 +41,26 @@ object OcrEngine {
         runCatching { recognizeMlKit(bitmap) }.getOrDefault("")
     }
 
+    /**
+     * Recognizes text on many pages one after another. Tesseract's singleton
+     * engine is guarded by [lock], so pages must run sequentially, never in
+     * parallel. Progress is reported as (done, total) on the calling thread.
+     */
+    suspend fun recognizeBatch(
+        context: Context,
+        bitmaps: List<Bitmap>,
+        language: OcrLanguage = OcrLanguage.BANGLA_ENGLISH,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ): List<String> = withContext(Dispatchers.IO) {
+        val results = ArrayList<String>(bitmaps.size)
+        bitmaps.forEachIndexed { index, bitmap ->
+            val text = runCatching { recognize(context, bitmap, language) }.getOrDefault("")
+            results.add(text)
+            onProgress?.invoke(index + 1, bitmaps.size)
+        }
+        results
+    }
+
     private fun recognizeTesseract(context: Context, bitmap: Bitmap, language: String): String {
         synchronized(lock) {
             val engine = tess ?: TessBaseAPI().also { tess = it }

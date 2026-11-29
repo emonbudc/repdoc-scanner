@@ -43,4 +43,18 @@ object ExportUtils {
 
     fun legacyDownloadsDir(): File =
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+
+    /** Writes plain text to Downloads as a .txt file (UTF-8, Bangla-safe). */
+    fun saveText(context: Context, text: String, displayName: String): Uri? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val temp = File(context.cacheDir, "export_${System.currentTimeMillis()}.txt")
+        return try {
+            temp.writeText(text, Charsets.UTF_8)
+            saveToDownloads(context, temp, displayName, "text/plain")
+        } catch (_: Throwable) {
+            null
+        } finally {
+            temp.delete()
+        }
+    }
 }

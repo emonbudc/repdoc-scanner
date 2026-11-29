@@ -15,6 +15,8 @@ import com.repdoc.scanner.data.SearchHit
 import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.NativeFilters
+import com.repdoc.scanner.util.OcrEngine
+import com.repdoc.scanner.util.OcrLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +52,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var editingDocumentId by mutableStateOf<String?>(null)
     var editingPageId by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
+    var batchOcrRunning by mutableStateOf(false)
+    var batchOcrProgress by mutableStateOf<Pair<Int, Int>?>(null)
 
     init {
         viewModelScope.launch(Dispatchers.Default) {
@@ -193,6 +197,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateOcr(id: String, pageId: String, text: String): Job =
         viewModelScope.launch { repository.updatePageOcr(id, pageId, text) }
+
+    /**
+     * Runs OCR over every page of a document, one page at a time, saving each
+     * page's text as it finishes. Runs in viewModelScope, so it keeps going
+     * while the app is in the foreground even if the OCR screen is left.
+     * Progress is exposed as [batchOcrProgress] (done, total).
+     */
+    fun runBatchOcr(documentId: String, language: OcrLanguage) {
+        if (batchOcrRunning) return
+        viewModelScope.launch {
+            batchOcrRunning = true
+            try {
+                val pages = repository.document(documentId)?.pages.orEmpty()
+                batchOcrProgress = 0 to pages.size
+                var done = 0
+                for (page in pages) {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        ImageProcessor.decodeFile(page.imagePath, 2400)
+                    }
+                    if (bitmap != null) {
+                        val text = runCatching {
+                            OcrEngine.recognize(getApplication(), bitmap, language)
+                        }.getOrDefault("")
+                        if (text.isNotBlank()) {
+                            repository.updatePageOcr(documentId, page.id, text)
+                        }
+                        bitmap.recycle()
+                    }
+                    done++
+                    batchOcrProgress = done to pages.size
+                }
+            } finally {
+                batchOcrRunning = false
+            }
+        }
+    }
+
+    /** All pages' OCR text joined with page separators, for TXT export. */
+    fun combinedOcrText(documentId: String): String {
+        val doc = repository.document(documentId) ?: return ""
+        return doc.pages.mapIndexed { index, page ->
+            "--- Page ${index + 1} ---\n${page.ocrText.orEmpty()}"
+        }.joinToString("\n\n")
+    }
 
     fun deletePage(documentId: String, pageId: String) {
         viewModelScope.launch { repository.deletePage(documentId, pageId) }
