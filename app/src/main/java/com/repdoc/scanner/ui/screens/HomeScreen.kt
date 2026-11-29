@@ -1644,6 +1644,7 @@ private fun SelectionBar(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun DocumentRow(
     document: Document,
     selected: Boolean,
