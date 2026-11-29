@@ -96,7 +96,8 @@ private data class GalleryAlbum(
 fun GalleryScreen(
     onBack: () -> Unit,
     onImport: (List<Uri>) -> Unit,
-    onStitch: (List<Uri>) -> Unit
+    onStitch: (List<Uri>) -> Unit,
+    onBackground: (List<Uri>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -225,6 +226,17 @@ fun GalleryScreen(
                             ) {
                                 Text("Stitch")
                             }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val uris = visibleImages
+                                    .filter { it.id in selectedIds }
+                                    .map { it.uri }
+                                if (uris.isNotEmpty()) onBackground(uris)
+                            },
+                            enabled = selectedIds.isNotEmpty()
+                        ) {
+                            Text("Background")
                         }
                         Button(
                             onClick = {

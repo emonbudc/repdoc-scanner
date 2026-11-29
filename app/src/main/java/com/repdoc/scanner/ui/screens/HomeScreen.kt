@@ -48,6 +48,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -128,6 +129,7 @@ fun HomeScreen(
     onQr: () -> Unit,
     onReceiptScan: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
+    backgroundProgress: Pair<Int, Int>? = null,
     autoSave: Boolean,
     onAutoSaveChange: (Boolean) -> Unit,
     batchAutoBorder: Boolean,
@@ -227,6 +229,27 @@ fun HomeScreen(
                         onDelete = { deleteSelectedOpen = true },
                         onClear = { selectedDocIds = emptySet() }
                     )
+                }
+                // Background batch progress (phase 3, 4.5).
+                if (backgroundProgress != null) {
+                    val (done, total) = backgroundProgress
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            "ব্যাকগ্রাউন্ডে প্রসেস হচ্ছে — $done/$total",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { done.toFloat() / total.coerceAtLeast(1) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         },

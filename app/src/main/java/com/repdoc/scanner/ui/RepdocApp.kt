@@ -1,8 +1,11 @@
 package com.repdoc.scanner.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,9 +18,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
 import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.data.Document
 import com.repdoc.scanner.ui.screens.CameraScreen
@@ -41,8 +48,10 @@ import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.PdfExporter
 import com.repdoc.scanner.util.PdfImporter
 import com.repdoc.scanner.util.Stitcher
+import com.repdoc.scanner.worker.BatchScanWorker
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -104,6 +113,60 @@ fun RepdocApp(
     LaunchedEffect(documents) {
         val recent = documents.maxByOrNull { it.updatedAt }
         RepdocWidgetProvider.updateRecent(context, recent?.name, recent?.id)
+    }
+
+    // Background batch progress (phase 3, 4.5): poll WorkManager.
+    var backgroundProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(Unit) {
+        val workManager = WorkManager.getInstance(context)
+        while (true) {
+            val infos = withContext(Dispatchers.IO) {
+                runCatching { workManager.getWorkInfosByTag(BatchScanWorker.TAG).get() }
+                    .getOrNull()
+            }.orEmpty()
+            val running = infos.firstOrNull { !it.state.isFinished }
+            backgroundProgress = running?.let {
+                val done = it.progress.getInt(BatchScanWorker.KEY_DONE, 0)
+                val total = it.progress.getInt(BatchScanWorker.KEY_TOTAL, 0)
+                if (total > 0) done to total else null
+            }
+            delay(2000)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* work proceeds either way; only the notification is hidden */ }
+
+    /** Enqueues gallery images for background processing (phase 3, 4.5). */
+    fun enqueueBackgroundImport(uris: List<Uri>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val dataBuilder = androidx.work.Data.Builder()
+            .putStringArray(
+                BatchScanWorker.KEY_URIS,
+                uris.map { it.toString() }.toTypedArray()
+            )
+        viewModel.activeDocumentId?.let {
+            dataBuilder.putString(BatchScanWorker.KEY_DOCUMENT_ID, it)
+        }
+        val request = OneTimeWorkRequestBuilder<BatchScanWorker>()
+            .setInputData(dataBuilder.build())
+            .addTag(BatchScanWorker.TAG)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+        WorkManager.getInstance(context).enqueue(request)
+        Toast.makeText(
+            context,
+            "Background processing started — ${uris.size} images",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     fun goBack() {
@@ -350,6 +413,7 @@ fun RepdocApp(
             onDeleteFolder = { id -> viewModel.deleteFolder(id) },
             onMoveDocument = { id, folderId -> viewModel.moveDocumentToFolder(id, folderId) },
             onSearch = { query, folderId, tag -> viewModel.search(query, folderId, tag) },
+            backgroundProgress = backgroundProgress,
             autoSave = viewModel.autoSave,
             onAutoSaveChange = viewModel::updateAutoSave,
             batchAutoBorder = viewModel.batchAutoBorder,
@@ -483,6 +547,7 @@ fun RepdocApp(
 
         Screen.Gallery -> GalleryScreen(
             onBack = { screen = currentDocumentScreen(viewModel) },
+            onBackground = { uris -> enqueueBackgroundImport(uris) },
             onStitch = { uris: List<Uri> ->
                 scope.launch {
                     val stitched = withContext(Dispatchers.IO) {
