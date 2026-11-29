@@ -34,6 +34,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Print
@@ -145,6 +146,7 @@ fun PageViewerScreen(
     var draftTexts by remember { mutableStateOf<List<Annotations.TextNote>>(emptyList()) }
     var textDialogAt by remember { mutableStateOf<Offset?>(null) }
     var textInput by remember { mutableStateOf("") }
+    var eraseBitmap by remember(page?.id) { mutableStateOf<Bitmap?>(null) }
 
     // Entering draw mode loads the page's saved annotations as the draft
     // and resets zoom so the overlay lines up with the page.
@@ -217,6 +219,29 @@ fun PageViewerScreen(
             Text("Page not found")
         }
         return
+    }
+
+    // Smart Erase editor for the current page.
+    val pendingErase = eraseBitmap
+    if (pendingErase != null) {
+        EraseScreen(
+            bitmap = pendingErase,
+            onBack = { eraseBitmap = null },
+            onDone = { erased ->
+                eraseBitmap = null
+                viewModel.replacePageImage(document.id, page.id, erased, appliedFilter)
+            }
+        )
+        return
+    }
+
+    fun openErase() {
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                ImageProcessor.decodeFile(page.imagePath, 2200)
+            }
+            if (bmp != null) eraseBitmap = bmp
+        }
     }
 
     fun printPage() {
@@ -304,6 +329,9 @@ fun PageViewerScreen(
                     }
                     IconButton(onClick = { printPage() }) {
                         Icon(Icons.Outlined.Print, contentDescription = "Print page")
+                    }
+                    IconButton(onClick = { openErase() }) {
+                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = "Erase object")
                     }
                     IconButton(onClick = { drawMode = !drawMode }) {
                         Icon(

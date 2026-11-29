@@ -376,7 +376,8 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                     busy = viewModel.busy,
                     onSelect = { viewModel.selectedFilter = it },
                     onBack = { screen = Screen.Crop },
-                    onSave = { saveCurrent(bitmap) }
+                    onSave = { saveCurrent(bitmap) },
+                    onErase = { viewModel.pendingBitmap = it }
                 )
             }
         }
