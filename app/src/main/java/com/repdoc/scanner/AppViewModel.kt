@@ -199,6 +199,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateOcr(id: String, pageId: String, text: String): Job =
         viewModelScope.launch { repository.updatePageOcr(id, pageId, text) }
 
+    fun updateAnnotations(id: String, pageId: String, annotationsJson: String?): Job =
+        viewModelScope.launch { repository.updatePageAnnotations(id, pageId, annotationsJson) }
+
     /**
      * Runs OCR over every page of a document, one page at a time, saving each
      * page's text as it finishes. Runs in viewModelScope, so it keeps going

@@ -18,8 +18,20 @@ object ImageExporter {
             val source = File(page.imagePath)
             if (!source.isFile) return@forEachIndexed
             val output = File(dir, "page_${index + 1}.jpg")
-            runCatching { source.copyTo(output, overwrite = true) }
-                .onSuccess { files.add(output) }
+            val done = if (!page.annotationsJson.isNullOrBlank()) {
+                // Flatten doodles into the exported JPG.
+                val bitmap = ImageProcessor.decodeFile(page.imagePath, 2400)
+                if (bitmap != null) {
+                    val flat = Annotations.flatten(bitmap, page.annotationsJson)
+                    val ok = ImageProcessor.saveJpeg(flat, output, 94)
+                    if (flat !== bitmap) bitmap.recycle()
+                    flat.recycle()
+                    ok
+                } else false
+            } else {
+                runCatching { source.copyTo(output, overwrite = true) }.isSuccess
+            }
+            if (done) files.add(output)
         }
         return files
     }

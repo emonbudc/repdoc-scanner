@@ -35,10 +35,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +52,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -67,7 +71,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
@@ -84,6 +91,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.data.Page
+import com.repdoc.scanner.util.Annotations
 import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.PrintHelper
@@ -131,6 +139,26 @@ fun PageViewerScreen(
     var zoomScale by remember(documentId) { mutableFloatStateOf(1f) }
     var zoomOffset by remember(documentId) { mutableStateOf(Offset.Zero) }
     var viewerSize by remember { mutableStateOf(IntSize.Zero) }
+    // Doodle mode state (normalised 0..1 coordinates).
+    var drawMode by remember { mutableStateOf(false) }
+    var draftStrokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var draftTexts by remember { mutableStateOf<List<Annotations.TextNote>>(emptyList()) }
+    var textDialogAt by remember { mutableStateOf<Offset?>(null) }
+    var textInput by remember { mutableStateOf("") }
+
+    // Entering draw mode loads the page's saved annotations as the draft
+    // and resets zoom so the overlay lines up with the page.
+    LaunchedEffect(drawMode) {
+        if (drawMode) {
+            val saved = Annotations.fromJson(page?.annotationsJson)
+            draftStrokes = saved.strokes.map { stroke ->
+                stroke.map { (x, y) -> Offset(x, y) }
+            }
+            draftTexts = saved.texts
+            zoomScale = 1f
+            zoomOffset = Offset.Zero
+        }
+    }
 
     fun clampZoomOffset(value: Offset, scale: Float): Offset {
         if (scale <= 1.01f || viewerSize.width == 0 || viewerSize.height == 0) {
@@ -277,6 +305,13 @@ fun PageViewerScreen(
                     IconButton(onClick = { printPage() }) {
                         Icon(Icons.Outlined.Print, contentDescription = "Print page")
                     }
+                    IconButton(onClick = { drawMode = !drawMode }) {
+                        Icon(
+                            Icons.Outlined.Edit,
+                            contentDescription = if (drawMode) "Close draw mode" else "Draw on page",
+                            tint = if (drawMode) Brand else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -312,49 +347,101 @@ fun PageViewerScreen(
                             color = Muted
                         )
                     }
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(DocumentFilter.entries, key = { it.name }) { filter ->
-                            PageFilterTile(
-                                filter = filter,
-                                selected = appliedFilter == filter,
+                    if (drawMode) {
+                        Text(
+                            "Drag to draw • Tap to add a text note",
+                            fontSize = 12.sp,
+                            color = Muted,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
                                 onClick = {
-                                    if (!viewModel.busy) {
-                                        appliedFilter = filter
-                                        viewModel.applyFilterToPage(document.id, page.id, filter)
+                                    draftStrokes = emptyList()
+                                    draftTexts = emptyList()
+                                },
+                                enabled = draftStrokes.isNotEmpty() || draftTexts.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Clear")
+                            }
+                            OutlinedButton(
+                                onClick = { drawMode = false },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = {
+                                    val json = Annotations.toJson(
+                                        Annotations.Data(
+                                            strokes = draftStrokes.map { stroke ->
+                                                stroke.map { it.x to it.y }
+                                            },
+                                            texts = draftTexts
+                                        )
+                                    )
+                                    viewModel.updateAnnotations(document.id, page.id, json)
+                                    drawMode = false
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = Brand)
+                            ) {
+                                Text("Save")
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(DocumentFilter.entries, key = { it.name }) { filter ->
+                                PageFilterTile(
+                                    filter = filter,
+                                    selected = appliedFilter == filter,
+                                    onClick = {
+                                        if (!viewModel.busy) {
+                                            appliedFilter = filter
+                                            viewModel.applyFilterToPage(document.id, page.id, filter)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { startCrop() },
-                            enabled = !loading && !viewModel.busy,
-                            modifier = Modifier.weight(1f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Re-crop")
-                        }
-                        Button(
-                            onClick = { onOpenText(page.id) },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Brand)
-                        ) {
-                            Icon(Icons.Outlined.TextFields, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Text")
+                            OutlinedButton(
+                                onClick = { startCrop() },
+                                enabled = !loading && !viewModel.busy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Re-crop")
+                            }
+                            Button(
+                                onClick = { onOpenText(page.id) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = Brand)
+                            ) {
+                                Icon(Icons.Outlined.TextFields, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Text")
+                            }
                         }
                     }
                 }
@@ -403,6 +490,28 @@ fun PageViewerScreen(
                     }
                 )
             }
+            // Annotation overlays sit above the pager image.
+            if (drawMode) {
+                AnnotationOverlay(
+                    strokes = draftStrokes,
+                    texts = draftTexts,
+                    onStrokesChange = { draftStrokes = it },
+                    onTap = { pos ->
+                        textDialogAt = pos
+                        textInput = ""
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp)
+                )
+            } else if (!page.annotationsJson.isNullOrBlank()) {
+                SavedAnnotationsView(
+                    json = page.annotationsJson,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp)
+                )
+            }
             if (loading || viewModel.busy) {
                 Box(
                     modifier = Modifier
@@ -414,6 +523,44 @@ fun PageViewerScreen(
                 }
             }
         }
+    }
+
+    // Text-note dialog (tap in draw mode).
+    val tapAt = textDialogAt
+    if (tapAt != null) {
+        AlertDialog(
+            onDismissRequest = { textDialogAt = null },
+            title = { Text("Add note") },
+            text = {
+                TextField(
+                    value = textInput,
+                    onValueChange = { textInput = it },
+                    placeholder = { Text("Write a note…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (textInput.isNotBlank()) {
+                            // tapAt is already normalised (0..1).
+                            draftTexts = draftTexts + Annotations.TextNote(
+                                tapAt.x.coerceIn(0f, 1f),
+                                tapAt.y.coerceIn(0f, 1f),
+                                textInput.trim()
+                            )
+                        }
+                        textDialogAt = null
+                    }
+                ) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { textDialogAt = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -547,5 +694,123 @@ private fun PageFilterTile(
             color = if (selected) Brand else Muted,
             maxLines = 1
         )
+    }
+}
+
+/**
+ * Draw-mode overlay: drag draws a red stroke, tap opens the text-note
+ * dialog. All coordinates are normalised (0..1) so they match the
+ * stored [Annotations] data regardless of screen size.
+ */
+@Composable
+private fun AnnotationOverlay(
+    strokes: List<List<Offset>>,
+    texts: List<Annotations.TextNote>,
+    onStrokesChange: (List<List<Offset>>) -> Unit,
+    onTap: (Offset) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var currentStroke by remember { mutableStateOf<List<Offset>?>(null) }
+    val latestStrokes by rememberUpdatedState(strokes)
+
+    fun normalise(point: Offset): Offset {
+        val w = size.width.takeIf { it > 0 } ?: return point
+        val h = size.height.takeIf { it > 0 } ?: return point
+        return Offset(point.x / w, point.y / h)
+    }
+
+    Canvas(
+        modifier = modifier
+            .onSizeChanged { size = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    var moved = false
+                    currentStroke = listOf(normalise(down.position))
+                    drag(down.id) { change ->
+                        if (change.positionChange() != Offset.Zero) {
+                            change.consume()
+                            moved = true
+                            currentStroke = (currentStroke ?: emptyList()) +
+                                normalise(change.position)
+                        }
+                    }
+                    val finished = currentStroke
+                    currentStroke = null
+                    if (!moved) {
+                        onTap(normalise(down.position))
+                    } else if (finished != null && finished.size >= 2) {
+                        onStrokesChange(latestStrokes + listOf(finished))
+                    }
+                }
+            }
+    ) {
+        val allStrokes = strokes + listOfNotNull(currentStroke)
+        for (stroke in allStrokes) {
+            if (stroke.size < 2) continue
+            val path = Path().apply {
+                moveTo(stroke[0].x * size.width, stroke[0].y * size.height)
+                for (point in stroke.drop(1)) {
+                    lineTo(point.x * size.width, point.y * size.height)
+                }
+            }
+            drawPath(
+                path,
+                Color.Red,
+                style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+        drawIntoCanvas { canvas ->
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#00796B")
+                textSize = 54f
+            }
+            for (note in texts) {
+                canvas.nativeCanvas.drawText(
+                    note.text,
+                    note.x * size.width,
+                    note.y * size.height,
+                    paint
+                )
+            }
+        }
+    }
+}
+
+/** Read-only view of a page's saved annotations. */
+@Composable
+private fun SavedAnnotationsView(json: String?, modifier: Modifier = Modifier) {
+    val data = remember(json) { Annotations.fromJson(json) }
+    if (data.isEmpty) return
+    Canvas(modifier = modifier) {
+        for (stroke in data.strokes) {
+            if (stroke.size < 2) continue
+            val path = Path().apply {
+                moveTo(stroke[0].first * size.width, stroke[0].second * size.height)
+                for ((x, y) in stroke.drop(1)) {
+                    lineTo(x * size.width, y * size.height)
+                }
+            }
+            drawPath(
+                path,
+                Color.Red,
+                style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+        drawIntoCanvas { canvas ->
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#00796B")
+                textSize = 54f
+            }
+            for (note in data.texts) {
+                canvas.nativeCanvas.drawText(
+                    note.text,
+                    note.x * size.width,
+                    note.y * size.height,
+                    paint
+                )
+            }
+        }
     }
 }

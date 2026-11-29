@@ -5,7 +5,8 @@ data class Page(
     val imagePath: String,
     val ocrText: String? = null,
     val originalImagePath: String? = null,
-    val filterName: String? = null
+    val filterName: String? = null,
+    val annotationsJson: String? = null
 )
 
 data class Folder(
