@@ -2,6 +2,7 @@ package com.repdoc.scanner.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.widget.Toast
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
@@ -71,6 +73,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +86,7 @@ import com.repdoc.scanner.AppViewModel
 import com.repdoc.scanner.data.Page
 import com.repdoc.scanner.util.DocumentFilter
 import com.repdoc.scanner.util.ImageProcessor
+import com.repdoc.scanner.util.PrintHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,6 +116,7 @@ fun PageViewerScreen(
     }
     val pageIndex = pagerState.currentPage
     val page = document?.pages?.getOrNull(pageIndex)
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var cropSource by remember(page?.id) { mutableStateOf<Bitmap?>(null) }
     var loading by remember(page?.id) { mutableStateOf(false) }
@@ -186,6 +191,29 @@ fun PageViewerScreen(
         return
     }
 
+    fun printPage() {
+        val current = page ?: return
+        scope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                ImageProcessor.decodeFile(current.imagePath, 2200)
+            }
+            if (bitmap == null) {
+                Toast.makeText(context, "Could not load page", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val ok = withContext(Dispatchers.IO) {
+                PrintHelper.printImages(
+                    context,
+                    listOf(bitmap),
+                    "${document?.name ?: "Repdoc Scanner"} - Page ${pageIndex + 1}"
+                )
+            }
+            if (!ok) {
+                Toast.makeText(context, "Could not print", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun startCrop() {
         if (loading) return
         loading = true
@@ -245,6 +273,9 @@ fun PageViewerScreen(
                     }
                     IconButton(onClick = { onOpenText(page.id) }) {
                         Icon(Icons.Outlined.TextFields, contentDescription = "Page text")
+                    }
+                    IconButton(onClick = { printPage() }) {
+                        Icon(Icons.Outlined.Print, contentDescription = "Print page")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

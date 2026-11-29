@@ -88,6 +88,7 @@ import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.PdfExporter
+import com.repdoc.scanner.util.PrintHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -213,6 +214,17 @@ fun DocumentScreen(
         }
     }
 
+    fun printDocument() {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { PdfExporter.export(context, document) }
+            if (file == null) {
+                Toast.makeText(context, "Could not create PDF", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            PrintHelper.printPdf(context, file, document.name)
+        }
+    }
+
     fun runOcr() {
         if (ocrBusy || document.pages.isEmpty()) return
         ocrBusy = true
@@ -273,6 +285,13 @@ fun DocumentScreen(
                                     onClick = {
                                         menuOpen = false
                                         onImportPdf()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Print") },
+                                    onClick = {
+                                        menuOpen = false
+                                        printDocument()
                                     }
                                 )
                                 DropdownMenuItem(
