@@ -853,13 +853,19 @@ private fun HomeTools(
             }
             Text("›", fontSize = 22.sp, color = Muted)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PdfToolType.entries.forEach { tool ->
-                PdfToolMiniCard(
-                    tool = tool,
-                    onClick = { onPdfTool(tool) },
-                    modifier = Modifier.weight(1f)
-                )
+        // PDF tools in a 4-column grid (CamScanner-style PdfKit grid).
+        PdfToolType.entries.chunked(4).forEach { rowTools ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowTools.forEach { tool ->
+                    PdfToolMiniCard(
+                        tool = tool,
+                        onClick = { onPdfTool(tool) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(4 - rowTools.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }

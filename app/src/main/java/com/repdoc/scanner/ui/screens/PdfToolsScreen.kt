@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -81,7 +84,8 @@ enum class PdfToolType(
 ) {
     TO_IMAGE("PDF to images", "Save each page as JPEG", R.drawable.ic_pdf_to_image),
     MERGE("Merge PDFs", "Combine PDFs into one file", R.drawable.ic_pdf_merge),
-    REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder)
+    REORDER("Reorder PDF", "Change page order", R.drawable.ic_pdf_reorder),
+    SPLIT("Split PDF", "Extract selected pages", R.drawable.ic_pdf_split)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,6 +104,7 @@ fun PdfToolsScreen(
     var sourceName by remember { mutableStateOf("PDF") }
     var status by remember { mutableStateOf<String?>(null) }
     var openedPicker by remember { mutableStateOf(false) }
+    var selectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
 
     fun reset() {
         pages = emptyList()
@@ -107,6 +112,7 @@ fun PdfToolsScreen(
         names = emptyList()
         pageCounts = emptyList()
         status = null
+        selectedPages = emptySet()
     }
 
     val singlePicker = rememberLauncherForActivityResult(
@@ -121,6 +127,7 @@ fun PdfToolsScreen(
                 when (tool) {
                     PdfToolType.TO_IMAGE -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.REORDER -> PdfImporter.import(context, uri, 100, 1400)
+                    PdfToolType.SPLIT -> PdfImporter.import(context, uri, 100, 2200)
                     PdfToolType.MERGE -> emptyList()
                 }
             }
@@ -231,15 +238,41 @@ fun PdfToolsScreen(
         }
     }
 
+    fun saveSplit() {
+        scope.launch {
+            busy = true
+            val uri = uris.firstOrNull()
+            val temp = File(context.cacheDir, "split_${System.currentTimeMillis()}.pdf")
+            val count = withContext(Dispatchers.IO) {
+                if (uri != null) PdfTools.split(context, uri, selectedPages.sorted(), temp)
+                else 0
+            }
+            if (count > 0) {
+                val name = "${sourceName}_split.pdf"
+                val saved = withContext(Dispatchers.IO) {
+                    ExportUtils.saveToDownloads(context, temp, name, "application/pdf")
+                }
+                status = if (saved != null) "Saved split PDF ($count pages) to Downloads"
+                else "Could not save PDF"
+            } else {
+                status = "Could not split this PDF"
+            }
+            temp.delete()
+            busy = false
+        }
+    }
+
     val canSave = when (tool) {
         PdfToolType.TO_IMAGE -> pages.isNotEmpty()
         PdfToolType.MERGE -> uris.isNotEmpty()
         PdfToolType.REORDER -> pages.isNotEmpty()
+        PdfToolType.SPLIT -> selectedPages.isNotEmpty()
     }
     val actionLabel = when (tool) {
         PdfToolType.TO_IMAGE -> "Save ${pages.size} images"
         PdfToolType.MERGE -> "Merge ${uris.size} PDFs"
         PdfToolType.REORDER -> "Save reordered PDF"
+        PdfToolType.SPLIT -> "Save ${selectedPages.size} pages as PDF"
     }
 
     Scaffold(
@@ -281,6 +314,7 @@ fun PdfToolsScreen(
                                 PdfToolType.TO_IMAGE -> saveImages()
                                 PdfToolType.MERGE -> mergePdfs()
                                 PdfToolType.REORDER -> saveReordered()
+                                PdfToolType.SPLIT -> saveSplit()
                             }
                         },
                         enabled = canSave && !busy,
@@ -311,6 +345,17 @@ fun PdfToolsScreen(
                 tool == PdfToolType.REORDER && pages.isNotEmpty() -> ReorderContent(
                     pages = pages,
                     onMove = ::movePage
+                )
+                tool == PdfToolType.SPLIT && pages.isNotEmpty() -> SplitContent(
+                    pages = pages,
+                    selected = selectedPages,
+                    onToggle = { index ->
+                        selectedPages = if (selectedPages.contains(index)) {
+                            selectedPages - index
+                        } else {
+                            selectedPages + index
+                        }
+                    }
                 )
                 pages.isNotEmpty() -> ImageGrid(pages)
                 else -> EmptyPdfContent(
@@ -345,6 +390,85 @@ private fun EmptyPdfContent(tool: PdfToolType, onPick: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = Brand)
         ) {
             Text(if (tool == PdfToolType.MERGE) "Choose PDFs" else "Choose PDF")
+        }
+    }
+}
+
+@Composable
+private fun SplitContent(
+    pages: List<Bitmap>,
+    selected: Set<Int>,
+    onToggle: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "Tap pages to select them for the new PDF (${selected.size} selected)",
+            fontSize = 12.sp,
+            color = Muted,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(pages) { index, bitmap ->
+                val isSelected = selected.contains(index)
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) Brand
+                            else MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onToggle(index) }
+                        .padding(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.72f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "Page ${index + 1}",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brand.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = Brand,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Page ${index + 1}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    )
+                }
+            }
         }
     }
 }

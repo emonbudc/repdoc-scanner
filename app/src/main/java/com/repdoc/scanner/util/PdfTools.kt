@@ -89,6 +89,45 @@ object PdfTools {
         }
     }
 
+    fun split(context: Context, uri: Uri, pageIndices: List<Int>, output: File): Int {
+        if (pageIndices.isEmpty()) return 0
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                PdfRenderer(descriptor).use { renderer ->
+                    val bitmaps = ArrayList<Bitmap>()
+                    try {
+                        for (index in pageIndices.sorted()) {
+                            if (index !in 0 until renderer.pageCount) continue
+                            renderer.openPage(index).use { page ->
+                                val longest = max(page.width, page.height).coerceAtLeast(1)
+                                val scale = min(2.0f, 2200f / longest)
+                                val width = (page.width * scale).roundToInt().coerceAtLeast(1)
+                                val height = (page.height * scale).roundToInt().coerceAtLeast(1)
+                                val bitmap = Bitmap.createBitmap(
+                                    width,
+                                    height,
+                                    Bitmap.Config.ARGB_8888
+                                )
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(
+                                    bitmap,
+                                    null,
+                                    null,
+                                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                                )
+                                bitmaps.add(bitmap)
+                            }
+                        }
+                        if (bitmaps.isEmpty()) 0
+                        else if (createPdf(bitmaps, output)) bitmaps.size else 0
+                    } finally {
+                        bitmaps.forEach { it.recycle() }
+                    }
+                }
+            } ?: 0
+        }.getOrDefault(0)
+    }
+
     fun merge(context: Context, uris: List<Uri>, output: File, maxPages: Int = 300): Int {
         if (uris.isEmpty()) return 0
         val pdf = PdfDocument()
