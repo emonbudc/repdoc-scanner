@@ -181,6 +181,18 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
                 screen = Screen.Crop
             } else {
                 viewModel.resetPending()
+                if (cameraMode == CaptureMode.RECEIPT) {
+                    // Receipt mode: jump straight to OCR so the parsed
+                    // total / date card shows up right away.
+                    cameraMode = CaptureMode.SINGLE
+                    val lastPage = doc.pages.lastOrNull()
+                    screen = if (lastPage != null) {
+                        Screen.Ocr(doc.id, lastPage.id, autoRun = true)
+                    } else {
+                        Screen.Document(doc.id)
+                    }
+                    return@savePage
+                }
                 screen = Screen.Document(doc.id)
                 val exportType = importExportType
                 if (exportType != null) {
@@ -244,6 +256,12 @@ fun RepdocApp(viewModel: AppViewModel = viewModel()) {
             },
             onScan = {
                 cameraMode = CaptureMode.SINGLE
+                viewModel.beginNewPage()
+                viewModel.activeDocumentId = null
+                screen = Screen.Camera
+            },
+            onReceiptScan = {
+                cameraMode = CaptureMode.RECEIPT
                 viewModel.beginNewPage()
                 viewModel.activeDocumentId = null
                 screen = Screen.Camera

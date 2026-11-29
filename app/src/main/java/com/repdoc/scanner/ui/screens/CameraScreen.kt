@@ -105,7 +105,8 @@ private val Brand = Color(0xFF00B796)
 enum class CaptureMode(val label: String) {
     SINGLE("Single"),
     BATCH("Batch"),
-    QR("QR")
+    QR("QR"),
+    RECEIPT("Receipt")
 }
 
 @Composable
@@ -290,13 +291,17 @@ fun CameraScreen(
                     if (markCamState.value) {
                         applyMarkCam(file) {
                             capturedFiles.add(file)
-                            if (modeState.value == CaptureMode.SINGLE) {
+                            if (modeState.value != CaptureMode.BATCH &&
+                                modeState.value != CaptureMode.QR
+                            ) {
                                 onCapturedState.value(listOf(file.absolutePath))
                             }
                         }
                     } else {
                         capturedFiles.add(file)
-                        if (modeState.value == CaptureMode.SINGLE) {
+                        if (modeState.value != CaptureMode.BATCH &&
+                            modeState.value != CaptureMode.QR
+                        ) {
                             onCapturedState.value(listOf(file.absolutePath))
                         }
                     }
@@ -449,6 +454,7 @@ fun CameraScreen(
             Text(
                 text = when {
                     mode == CaptureMode.QR -> "Point at a QR or barcode"
+                    mode == CaptureMode.RECEIPT -> "Point at a receipt"
                     borderDetected -> "Document detected"
                     autoCapture -> "Auto capture is on"
                     else -> "Align document within frame"
@@ -736,6 +742,7 @@ fun CameraScreen(
             Text(
                 text = when {
                     mode == CaptureMode.QR -> "Scanning for codes…"
+                    mode == CaptureMode.RECEIPT -> "Receipt: total and date will be read"
                     mode == CaptureMode.BATCH && capturedFiles.isNotEmpty() ->
                         "Tap Done to process ${capturedFiles.size} pages"
                     mode == CaptureMode.BATCH -> "Batch: capture each page"

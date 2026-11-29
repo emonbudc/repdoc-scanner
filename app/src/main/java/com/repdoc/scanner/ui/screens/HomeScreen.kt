@@ -120,6 +120,7 @@ fun HomeScreen(
     onSearch: (String, String?, String?) -> List<SearchHit>,
     onIdCard: () -> Unit,
     onQr: () -> Unit,
+    onReceiptScan: () -> Unit,
     onPdfTool: (PdfToolType) -> Unit,
     autoSave: Boolean,
     onAutoSaveChange: (Boolean) -> Unit,
@@ -224,6 +225,7 @@ fun HomeScreen(
                     onImport = onImportImage,
                     onQr = onQr,
                     onStitch = onImportImage,
+                    onReceipt = onReceiptScan,
                     onFiles = { selectedTabName = HomeTab.FILES.name }
                 )
                 selectedTab == HomeTab.ME -> MeContent(
@@ -1111,6 +1113,7 @@ private fun ToolsContent(
     onImport: () -> Unit,
     onQr: () -> Unit,
     onStitch: () -> Unit,
+    onReceipt: () -> Unit,
     onFiles: () -> Unit
 ) {
     Column(
@@ -1164,6 +1167,16 @@ private fun ToolsContent(
                 onClick = onStitch,
                 modifier = Modifier.weight(1f)
             )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolCard(
+                title = "Receipt",
+                subtitle = "Scan a receipt, read its total",
+                icon = R.drawable.ic_receipt,
+                onClick = onReceipt,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
