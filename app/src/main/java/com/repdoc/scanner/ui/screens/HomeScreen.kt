@@ -1607,7 +1607,6 @@ private fun EmptyHome(modifier: Modifier) {
     }
 }
 
-@Composable
 /** Toolbar shown while documents are multi-selected on Home. */
 @Composable
 private fun SelectionBar(
@@ -1644,6 +1643,7 @@ private fun SelectionBar(
     }
 }
 
+@Composable
 private fun DocumentRow(
     document: Document,
     selected: Boolean,

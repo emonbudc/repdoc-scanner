@@ -55,7 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.repdoc.scanner.ui.theme.Brand
+
+private val Brand = Color(0xFF00B796)
 
 /**
  * Draw-your-signature pad. The signature is rendered to a transparent

@@ -58,11 +58,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.repdoc.scanner.ui.theme.Brand
 import com.repdoc.scanner.util.SmartErase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val Brand = Color(0xFF00B796)
 
 /**
  * Smart Erase editor: brush over anything unwanted (a finger, a
