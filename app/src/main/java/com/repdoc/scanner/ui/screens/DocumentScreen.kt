@@ -214,11 +214,13 @@ fun DocumentScreen(
         }
     }
 
-    fun exportImages() {
+    fun exportImages(seal: Boolean = false) {
         if (exportingImages) return
         exportingImages = true
         scope.launch {
-            val files = withContext(Dispatchers.IO) { ImageExporter.export(context, document) }
+            val files = withContext(Dispatchers.IO) {
+                ImageExporter.export(context, document, seal)
+            }
             exportingImages = false
             if (files.isEmpty()) {
                 Toast.makeText(context, "Could not export images", Toast.LENGTH_SHORT).show()
@@ -236,14 +238,26 @@ fun DocumentScreen(
                     )
                     if (saved != null) {
                         savedCount++
-                        saved
-                    } else {
-                        FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file
-                        )
                     }
+                    if (seal) {
+                        val sealFile = File(
+                            file.parentFile,
+                            ExportUtils.sealFileName(file.name)
+                        )
+                        if (sealFile.isFile) {
+                            ExportUtils.saveToDownloads(
+                                context,
+                                sealFile,
+                                "${safeName}_page_${index + 1}.jpg.auth.txt",
+                                "text/plain"
+                            )
+                        }
+                    }
+                    saved ?: FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
                 }
             }
             val uris = ArrayList(savedUris)
@@ -348,6 +362,13 @@ fun DocumentScreen(
                                     onClick = {
                                         menuOpen = false
                                         signing = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export JPGs (sealed)") },
+                                    onClick = {
+                                        menuOpen = false
+                                        exportImages(seal = true)
                                     }
                                 )
                                 DropdownMenuItem(

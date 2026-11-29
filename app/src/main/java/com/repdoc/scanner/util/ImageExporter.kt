@@ -6,7 +6,11 @@ import java.io.File
 
 object ImageExporter {
 
-    fun export(context: Context, document: Document): List<File> {
+    /**
+     * Exports every page as a JPG. When [seal] is true, a
+     * `<page>.jpg.auth.txt` SHA-256 seal is written next to each JPG.
+     */
+    fun export(context: Context, document: Document, seal: Boolean = false): List<File> {
         if (document.pages.isEmpty()) return emptyList()
         val safeName = document.name.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "Document" }
         val dir = File(
@@ -31,7 +35,10 @@ object ImageExporter {
             } else {
                 runCatching { source.copyTo(output, overwrite = true) }.isSuccess
             }
-            if (done) files.add(output)
+            if (done) {
+                if (seal) ExportUtils.saveAuthSeal(output)
+                files.add(output)
+            }
         }
         return files
     }
