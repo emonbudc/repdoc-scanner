@@ -88,7 +88,9 @@ import com.repdoc.scanner.util.ImageExporter
 import com.repdoc.scanner.util.ImageProcessor
 import com.repdoc.scanner.util.OcrEngine
 import com.repdoc.scanner.util.PdfExporter
+import com.repdoc.scanner.util.PdfSigner
 import com.repdoc.scanner.util.PrintHelper
+import com.repdoc.scanner.util.SignatureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +129,7 @@ fun DocumentScreen(
     var removeLock by remember { mutableStateOf(false) }
     var watermarkPage by remember { mutableStateOf<Page?>(null) }
     var watermarkAll by remember { mutableStateOf(false) }
+    var signing by remember { mutableStateOf(false) }
     val allTags = remember(documents) {
         documents.flatMap { it.tags }.distinct().sorted()
     }
@@ -135,6 +138,52 @@ fun DocumentScreen(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Document not found")
         }
+        return
+    }
+
+    if (signing) {
+        SignatureScreen(
+            onBack = { signing = false },
+            onSaved = { bitmap ->
+                signing = false
+                scope.launch {
+                    val sigFile = withContext(Dispatchers.IO) {
+                        SignatureStore.save(context, bitmap)
+                    }
+                    if (sigFile == null) {
+                        Toast.makeText(context, "Could not save signature", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val pdf = withContext(Dispatchers.IO) {
+                        PdfExporter.export(context, document)
+                    }
+                    if (pdf == null) {
+                        Toast.makeText(context, "Could not create PDF", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val signed = File(
+                        context.cacheDir,
+                        "${document.name.replace(Regex("[^A-Za-z0-9._ -]"), "_")}_signed.pdf"
+                    )
+                    val ok = withContext(Dispatchers.IO) {
+                        PdfSigner.stampSignature(pdf, sigFile, signed)
+                    }
+                    if (ok) {
+                        val saved = withContext(Dispatchers.IO) {
+                            ExportUtils.saveToDownloads(context, signed, signed.name, "application/pdf")
+                        }
+                        Toast.makeText(
+                            context,
+                            if (saved != null) "Signed PDF saved to Downloads"
+                            else "Could not save signed PDF",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(context, "Could not sign PDF", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
         return
     }
 
@@ -292,6 +341,13 @@ fun DocumentScreen(
                                     onClick = {
                                         menuOpen = false
                                         printDocument()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sign PDF") },
+                                    onClick = {
+                                        menuOpen = false
+                                        signing = true
                                     }
                                 )
                                 DropdownMenuItem(
