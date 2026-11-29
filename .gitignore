@@ -12,3 +12,5 @@ artifacts/
 *.keystore
 keystore.properties
 release.jks
+
+logo-samples/
